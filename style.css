@@ -117,32 +117,6 @@ input, select {
 input::placeholder { color: #746c82; }
 fieldset:disabled input, fieldset:disabled select { opacity: .72; }
 
-input[type="file"]::file-selector-button {
-  margin-inline-end: 10px;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 7px;
-  color: var(--primary);
-  background: var(--soft);
-  font: inherit;
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.photo-hint { margin: 6px 0 0; color: var(--muted); font-size: 13px; line-height: 1.4; }
-.photo-preview:not([hidden]) { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
-.photo-preview img { object-fit: contain; border-radius: 9px; background: var(--soft); }
-.photo-remove {
-  padding: 8px 10px;
-  min-height: 42px;
-  border: 0;
-  border-radius: 8px;
-  color: var(--primary);
-  background: var(--soft);
-  font: inherit;
-  cursor: pointer;
-}
-
 .button {
   width: 100%;
   min-height: 46px;

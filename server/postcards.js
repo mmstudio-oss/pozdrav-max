@@ -282,10 +282,8 @@ export async function generatePostcardWishes({ apiKey, folderId, headline, direc
   });
 }
 
-export function buildPostcardPrompt({ direction, headline, wish, details, photoCard }) {
-  const intro = photoCard
-    ? "Горизонтальная панель авторской открытки. Сочный цвет, мягкий свет."
-    : "Премиальная арт-открытка во весь кадр. Сочный цвет, объёмный свет.";
+export function buildPostcardPrompt({ direction, headline, wish, details }) {
+  const intro = "Премиальная арт-открытка во весь кадр. Сочный цвет, объёмный свет.";
   const prompt = `${intro} ${direction}. Напиши дословно: «${headline}», ниже «${wish}». Крупная чёткая кириллица, каллиграфия, поля 12%. Только заданные надписи, без логотипов.`;
 
   if (typeof details !== "string") return prompt;

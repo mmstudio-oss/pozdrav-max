@@ -211,7 +211,7 @@ async function generateOneImageWithYandex({ occasion, visualStyle, recipientName
   return { ...image, promptPreview: prompt };
 }
 
-async function requestYandexImage(prompt, quality, cancelSignal, size = "1024x1536") {
+async function requestYandexImage(prompt, quality, cancelSignal) {
   const timeout = AbortSignal.timeout(qualityTimeoutMs(quality));
   const signal = cancelSignal ? AbortSignal.any([timeout, cancelSignal]) : timeout;
 
@@ -226,7 +226,7 @@ async function requestYandexImage(prompt, quality, cancelSignal, size = "1024x15
       body: JSON.stringify({
         model: `art://${YANDEX_FOLDER_ID}/aliceai-image-art-3.0`,
         prompt,
-        size,
+        size: "1024x1536",
         quality,
         n: 1,
         response_format: "b64_json",
@@ -556,9 +556,8 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14-full-ai-postcards",
-    postcardPromptVersion: "integrated-russian-and-photo-1",
-    photoCardSupported: true,
+    version: "4.14.1-full-ai-postcards",
+    postcardPromptVersion: "integrated-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
     cloudPhotoLibraryConfigured: Boolean(PHOTO_LIBRARY_MANIFEST_URL),
@@ -616,7 +615,7 @@ app.post("/api/ready-card-variants", async (req, res) => {
 });
 
 app.post("/api/generate-postcards", async (req, res) => {
-  const { initData, occasion = "birthday", recipientName, details, variantCount, photoCard } = req.body || {};
+  const { initData, occasion = "birthday", recipientName, details, variantCount } = req.body || {};
   let auth;
   try {
     auth = validateOrUseBrowserMode(initData);
@@ -633,7 +632,8 @@ app.post("/api/generate-postcards", async (req, res) => {
     return res.status(429).json({ error: "Слишком много запросов. Попробуйте через несколько минут." });
   }
 
-  const count = Number(variantCount) === 3 ? 3 : 2;
+  const requestedCount = Number(variantCount);
+  const count = requestedCount === 1 || requestedCount === 3 ? requestedCount : 2;
   const { headline, variants } = getPostcardOccasion(occasion);
   const selected = shuffle(variants).slice(0, count);
   const cancel = new AbortController();
@@ -653,12 +653,10 @@ app.post("/api/generate-postcards", async (req, res) => {
     console.warn(`Используем готовый текст для открыток: ${error.message}`);
   }
 
-  const withPhoto = photoCard === true;
-  const results = await Promise.allSettled(selected.map(async ([direction, fallbackWish], index) => {
+  const results = await Promise.allSettled(selected.map(([direction, fallbackWish], index) => {
     const greeting = personalizePostcard(headline, wishes?.[index] || fallbackWish, name);
-    const prompt = buildPostcardPrompt({ ...greeting, direction, details, photoCard: withPhoto });
-    const image = await requestYandexImage(prompt, "medium", cancel.signal, withPhoto ? "1536x1024" : "1024x1536");
-    return withPhoto ? { ...image, photoPosition: index % 2 ? "bottom" : "top" } : image;
+    const prompt = buildPostcardPrompt({ ...greeting, direction, details });
+    return requestYandexImage(prompt, "medium", cancel.signal);
   }));
   if (cancel.signal.aborted) return;
 
@@ -732,5 +730,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.1 запущен на порту ${PORT}`);
 });

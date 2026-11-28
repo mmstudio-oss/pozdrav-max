@@ -2,8 +2,6 @@ const API_BASE_URL = "https://mmstudio-oss-pozdrav-max-5bd2.twc1.net";
 const CARD_WIDTH = 1440;
 const CARD_HEIGHT = 1800;
 const SIGNATURE_HEIGHT = 64;
-const PHOTO_MAX_BYTES = 15 * 1024 * 1024;
-const PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 const createModeButton = document.getElementById("createMode");
 const readyModeButton = document.getElementById("readyMode");
@@ -12,11 +10,6 @@ const formFields = document.getElementById("formFields");
 const occasionInput = document.getElementById("occasion");
 const nameInput = document.getElementById("name");
 const detailsInput = document.getElementById("details");
-const photoInput = document.getElementById("photo");
-const photoPreview = document.getElementById("photoPreview");
-const photoThumbnail = document.getElementById("photoThumbnail");
-const photoRemove = document.getElementById("photoRemove");
-const photoMessage = document.getElementById("photoMessage");
 const variantCountInput = document.getElementById("variantCount");
 const creationFields = document.getElementById("creationFields");
 const generateButton = document.getElementById("generateButton");
@@ -36,9 +29,6 @@ const readyModalStatus = document.getElementById("readyModalStatus");
 let mode = "create";
 let activeRequest;
 let readyFileName = "";
-let selectedPhoto;
-let photoSelection = 0;
-let photoLoading = false;
 
 function setStatus(message, isError = false, element = statusMessage) {
   element.textContent = message;
@@ -79,102 +69,15 @@ function loadImage(source) {
   return image.decode().then(() => image);
 }
 
-function discardSelectedPhoto() {
-  if (selectedPhoto) URL.revokeObjectURL(selectedPhoto.url);
-  selectedPhoto = null;
-  photoThumbnail.removeAttribute("src");
-  photoPreview.hidden = true;
-}
-
-async function choosePhoto() {
-  const selection = ++photoSelection;
-  const file = photoInput.files[0];
-  discardSelectedPhoto();
-  photoLoading = false;
-  setStatus("", false, photoMessage);
-  if (!file) return;
-
-  const supported = PHOTO_TYPES.has(file.type) || (!file.type && /\.(?:jpe?g|png|webp)$/iu.test(file.name));
-  if (!supported || file.size > PHOTO_MAX_BYTES) {
-    photoInput.value = "";
-    setStatus("Выберите JPG, PNG или WebP размером до 15 МБ.", true, photoMessage);
-    return;
-  }
-
-  photoLoading = true;
-  const url = URL.createObjectURL(file);
-  try {
-    const image = await loadImage(url);
-    if (selection !== photoSelection) return;
-    selectedPhoto = { url, image };
-    photoThumbnail.src = url;
-    photoPreview.hidden = false;
-    setStatus("", false, photoMessage);
-  } catch (error) {
-    if (selection === photoSelection) {
-      photoInput.value = "";
-      setStatus("Не удалось открыть фото. Выберите другой файл.", true, photoMessage);
-    }
-  } finally {
-    if (selectedPhoto?.url !== url) URL.revokeObjectURL(url);
-    if (selection === photoSelection) photoLoading = false;
-  }
-}
-
-function containedRect(image, x, y, width, height) {
-  const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
-  const imageWidth = image.naturalWidth * scale;
-  const imageHeight = image.naturalHeight * scale;
-  return [x + (width - imageWidth) / 2, y + (height - imageHeight) / 2, imageWidth, imageHeight];
-}
-
-function panelMatte(image, photoOnTop) {
-  const sample = document.createElement("canvas");
-  sample.width = 1;
-  sample.height = 1;
-  const ctx = sample.getContext("2d");
-  const band = Math.max(1, Math.floor(image.naturalHeight / 12));
-  const edge = photoOnTop ? 0 : image.naturalHeight - band;
-  ctx.drawImage(image, 0, edge, image.naturalWidth, band, 0, 0, 1, 1);
-  const [red, green, blue] = ctx.getImageData(0, 0, 1, 1).data;
-  return `rgb(${red}, ${green}, ${blue})`;
-}
-
-function drawPhotoComposition(ctx, panel, photo, width, height, position) {
-  const photoOnTop = position === "top";
-  const panelHeight = Math.round(height * 0.46);
-  const photoHeight = height - panelHeight;
-  const panelY = photoOnTop ? photoHeight : 0;
-  const photoY = photoOnTop ? 0 : panelHeight;
-  const padding = 36;
-
-  ctx.fillStyle = panelMatte(panel, photoOnTop);
-  ctx.fillRect(0, 0, width, height);
-  ctx.drawImage(panel, ...containedRect(panel, 0, panelY, width, panelHeight));
-
-  const [x, y, photoWidth, photoHeightFitted] = containedRect(
-    photo, padding, photoY + padding, width - padding * 2, photoHeight - padding * 2
-  );
-  const border = 10;
-  ctx.save();
-  ctx.shadowColor = "#21162155";
-  ctx.shadowBlur = 28;
-  ctx.fillStyle = "#fff5e7";
-  ctx.fillRect(x - border, y - border, photoWidth + border * 2, photoHeightFitted + border * 2);
-  ctx.restore();
-  ctx.drawImage(photo, x, y, photoWidth, photoHeightFitted);
-}
-
-function drawPostcard(canvas, image, generated, photo, photoPosition) {
+function drawPostcard(canvas, image, generated) {
   const ctx = canvas.getContext("2d", { alpha: false });
   const imageAreaHeight = canvas.height - (generated ? SIGNATURE_HEIGHT : 0);
   ctx.fillStyle = "#f7f4ef";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  if (photo) {
-    drawPhotoComposition(ctx, image, photo, canvas.width, imageAreaHeight, photoPosition);
-  } else {
-    ctx.drawImage(image, ...containedRect(image, 0, 0, canvas.width, imageAreaHeight));
-  }
+  const scale = Math.min(canvas.width / image.naturalWidth, imageAreaHeight / image.naturalHeight);
+  const width = image.naturalWidth * scale;
+  const height = image.naturalHeight * scale;
+  ctx.drawImage(image, (canvas.width - width) / 2, (imageAreaHeight - height) / 2, width, height);
 
   if (generated) {
     ctx.save();
@@ -221,14 +124,14 @@ async function sendCard(canvas, button, status) {
   }
 }
 
-function createGeneratedCard(image, occasion, index, photo, photoPosition) {
+function createGeneratedCard(image, occasion, index) {
   const card = document.importNode(variantTemplate.content.firstElementChild, true);
   const canvas = card.querySelector("canvas");
   const status = card.querySelector(".js-card-status");
   const download = card.querySelector(".js-download");
   const send = card.querySelector(".js-send");
-  canvas.setAttribute("aria-label", photo ? `Открытка с фото ${index + 1}` : `Открытка ${index + 1}`);
-  drawPostcard(canvas, image, true, photo, photoPosition);
+  canvas.setAttribute("aria-label", `Открытка ${index + 1}`);
+  drawPostcard(canvas, image, true);
 
   download.addEventListener("click", () => downloadCard(canvas, fileName(occasion, index), status));
   send.addEventListener("click", () => sendCard(canvas, send, status));
@@ -268,13 +171,11 @@ async function loadCards() {
   const ready = mode === "ready";
   const occasion = occasionInput.value;
   const count = Number(variantCountInput.value);
-  const photo = ready ? null : selectedPhoto?.image;
   const payload = ready ? { occasion, variantCount: 18 } : {
     occasion,
     recipientName: nameInput.value.trim(),
     details: detailsInput.value.trim(),
-    variantCount: count,
-    photoCard: Boolean(photo)
+    variantCount: count
   };
 
   const controller = new AbortController();
@@ -296,21 +197,14 @@ async function loadCards() {
     const { images } = await callApi(path, payload, controller.signal);
     if (!Array.isArray(images) || !images.length) throw new Error("Сервис пока не вернул открытки.");
 
-    const validImages = photo ? images.filter(({ photoPosition }) => photoPosition === "top" || photoPosition === "bottom") : images;
-    if (!validImages.length) {
-      throw new Error("Режим с фото пока недоступен. Попробуйте чуть позже.");
-    }
-    const decoded = await Promise.allSettled(validImages.map(async ({ imageData, photoPosition }) => ({
-      image: await loadImage(imageData), photoPosition
-    })));
+    const decoded = await Promise.allSettled(images.map(({ imageData }) => loadImage(imageData)));
     if (controller.signal.aborted) throw new Error("Загрузка прервана.");
     const cards = decoded.filter(({ status }) => status === "fulfilled").map(({ value }) => value);
     if (!cards.length) throw new Error("Не удалось открыть изображения. Попробуйте ещё раз.");
 
+    const createCard = ready ? createReadyCard : createGeneratedCard;
     resultsGrid.classList.toggle("ready-catalog", ready);
-    resultsGrid.append(...cards.map(({ image, photoPosition }, index) => ready
-      ? createReadyCard(image, occasion, index)
-      : createGeneratedCard(image, occasion, index, photo, photoPosition)));
+    resultsGrid.append(...cards.map((image, index) => createCard(image, occasion, index)));
     resultsTitle.textContent = ready ? "Готовые открытки" : "Ваши открытки";
     resultsSection.hidden = false;
     if (!ready && cards.length < count) {
@@ -363,20 +257,8 @@ occasionInput.addEventListener("change", () => {
   if (mode === "ready") loadCards();
 });
 retryCatalogButton.addEventListener("click", loadCards);
-photoInput.addEventListener("change", choosePhoto);
-photoRemove.addEventListener("click", () => {
-  photoSelection += 1;
-  photoLoading = false;
-  discardSelectedPhoto();
-  photoInput.value = "";
-  photoInput.focus();
-});
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (photoLoading) {
-    setStatus("Подождите, пока откроется фото.", false, photoMessage);
-    return;
-  }
   if (mode === "create" && !activeRequest) loadCards();
 });
 
