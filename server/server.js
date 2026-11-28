@@ -274,6 +274,14 @@ function shuffle(items) {
   return copy;
 }
 
+function shuffleReadyCards(urls, seed) {
+  // A cursor carries the same seed so every page sees the same shuffled order.
+  return [...urls.values()]
+    .map(url => ({ url, rank: crypto.createHmac("sha256", seed).update(url.href).digest() }))
+    .sort((first, second) => Buffer.compare(first.rank, second.rank))
+    .map(({ url }) => url);
+}
+
 function validateManifestUrl() {
   if (!PHOTO_LIBRARY_MANIFEST_URL) {
     throw new Error("Облачная база фото не настроена: добавьте PHOTO_LIBRARY_MANIFEST_URL в Timeweb.");
@@ -465,13 +473,16 @@ async function getReadyCardVariantsFromCloud({ occasion, visualStyle, variantCou
       console.warn("Пропускаем путь к готовой открытке:", error.message);
     }
   }
-  const candidates = paginated ? [...urls.values()] : shuffle(urls.values());
   const revision = paginated
     ? crypto.createHash("sha256").update(JSON.stringify([occasion, visualStyle, [...urls.keys()]])).digest("hex").slice(0, 20)
     : "";
-  const [requestedRevision, requestedOffset] = cursor?.split(":") ?? [];
+  const [requestedRevision, requestedOffset, requestedSeed] = cursor?.split(":") ?? [];
   const offset = cursor ? Number(requestedOffset) : 0;
-  if (cursor && (requestedRevision !== revision || offset >= candidates.length)) return null;
+  if (cursor && (requestedRevision !== revision || offset >= urls.size)) return null;
+  const seed = paginated && cursor === null ? crypto.randomBytes(12).toString("hex") : requestedSeed;
+  const candidates = seed
+    ? shuffleReadyCards(urls, seed)
+    : paginated ? [...urls.values()] : shuffle(urls.values());
 
   const images = [];
   let index = offset;
@@ -490,7 +501,9 @@ async function getReadyCardVariantsFromCloud({ occasion, visualStyle, variantCou
     throw new Error("Не удалось загрузить ни одной готовой открытки из облачной базы.");
   }
 
-  const nextCursor = paginated && index < candidates.length ? `${revision}:${index}` : null;
+  const nextCursor = paginated && index < candidates.length
+    ? [revision, index, seed].filter(part => part !== undefined).join(":")
+    : null;
   return { images, nextCursor };
 }
 
@@ -566,7 +579,7 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14.6-ready-catalog",
+    version: "4.14.8-ready-catalog",
     postcardPromptVersion: "integrated-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
@@ -606,7 +619,7 @@ app.post("/api/ready-card-variants", async (req, res) => {
   try {
     const { initData, occasion = "birthday", visualStyle, variantCount = 12, cursor } = req.body || {};
     const auth = validateOrUseBrowserMode(initData);
-    if (cursor != null && (typeof cursor !== "string" || !/^[a-f0-9]{20}:[1-9]\d{0,14}$/.test(cursor))) {
+    if (cursor != null && (typeof cursor !== "string" || !/^[a-f0-9]{20}:[1-9]\d{0,14}(?::[a-f0-9]{24})?$/.test(cursor))) {
       return res.status(400).json({ error: "Некорректная страница каталога." });
     }
     const count = cursor === undefined
@@ -753,5 +766,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14.6 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.8 запущен на порту ${PORT}`);
 });

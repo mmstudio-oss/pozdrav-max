@@ -399,6 +399,16 @@ readyModalSend.addEventListener("click", () => {
   sendCard(readyModalCanvas, readyModalSend, readyModalStatus);
 });
 
+document.getElementById("developerContact").addEventListener("click", (event) => {
+  if (!getMaxInitData() || typeof window.WebApp?.openMaxLink !== "function") return;
+  try {
+    window.WebApp.openMaxLink(event.currentTarget.href);
+    event.preventDefault();
+  } catch {
+    // Keep normal link navigation available if the bridge fails.
+  }
+});
+
 try {
   window.WebApp?.ready?.();
 } catch (error) {

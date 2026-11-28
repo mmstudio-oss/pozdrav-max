@@ -27,7 +27,7 @@ button, input, select { font: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
 button:disabled { cursor: wait; opacity: .65; }
 
-button:focus-visible, input:focus-visible, select:focus-visible {
+button:focus-visible, input:focus-visible, select:focus-visible, .footer-contact:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
@@ -198,7 +198,26 @@ body:has(dialog[open]) { overflow: hidden; }
 
 .modal-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 
-footer { padding-top: 3px; color: var(--muted); font-size: 12px; text-align: center; }
+.app-footer {
+  padding: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.app-footer p { margin: 0; }
+.app-footer .app-footer-author { margin-top: 5px; color: var(--text); }
+.footer-contact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-height: 44px;
+  margin-top: 10px;
+  padding-inline: 16px;
+  font-size: 13px;
+  text-decoration: none;
+}
 
 @media (max-width: 640px) {
   .card { padding: 14px; border-radius: 19px; }
