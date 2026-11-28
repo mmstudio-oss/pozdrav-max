@@ -26,7 +26,7 @@
    YANDEX_API_KEY и YANDEX_FOLDER_ID. Для доступа к YandexGPT сервисному аккаунту
    нужна роль ai.languageModels.user.
 2. Проверьте GET /health на сервере. Поле version должно содержать
-   4.14.1-full-ai-postcards.
+   4.14.2-full-ai-postcards.
 3. Опубликуйте интерфейс из этой ветки на GitHub Pages и откройте приложение
    в MAX. Проверьте оба сценария и отправку в чат.
 

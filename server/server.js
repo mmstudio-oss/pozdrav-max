@@ -556,7 +556,7 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14.1-full-ai-postcards",
+    version: "4.14.2-full-ai-postcards",
     postcardPromptVersion: "integrated-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
@@ -730,5 +730,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14.1 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.2 запущен на порту ${PORT}`);
 });

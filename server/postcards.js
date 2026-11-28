@@ -1,6 +1,3 @@
-import russianDictionary from "dictionary-ru";
-import nspell from "nspell";
-
 const occasions = {
   birthday: {
     headline: "С днём рождения!",
@@ -183,7 +180,27 @@ const occasions = {
 const MAX_PROMPT_LENGTH = 500;
 const MAX_WISH_LENGTH = 98;
 const russianWords = /[а-яё]+(?:-[а-яё]+)*/giu;
-const russianSpelling = nspell(russianDictionary);
+let russianSpelling;
+
+function getRussianSpelling() {
+  russianSpelling ??= Promise.all([import("dictionary-ru"), import("hunspell-asm")])
+    .then(async ([{ default: dictionary }, { loadModule }]) => {
+      const factory = await loadModule();
+      const aff = factory.mountBuffer(dictionary.aff, "ru.aff");
+      const dic = factory.mountBuffer(dictionary.dic, "ru.dic");
+      try {
+        return factory.create(aff, dic);
+      } finally {
+        factory.unmount(aff);
+        factory.unmount(dic);
+      }
+    })
+    .catch(error => {
+      russianSpelling = undefined;
+      throw error;
+    });
+  return russianSpelling;
+}
 
 export const POSTCARD_TEXT_MODEL = "yandexgpt-5.1";
 
@@ -207,13 +224,13 @@ export function personalizePostcard(headline, wish, name) {
   return { headline: personalized, wish };
 }
 
-function cleanWish(value) {
+function cleanWish(value, spelling) {
   if (typeof value !== "string") return "";
   const line = value.normalize("NFC").trim().replace(/ +/g, " ");
   if (line.length > MAX_WISH_LENGTH || !/^[а-яё ,.!?…—–\-]+$/iu.test(line)) return "";
   const words = line.match(russianWords) || [];
   if (words.length < 7 || words.length > 14) return "";
-  return words.every(word => russianSpelling.correct(word) || russianSpelling.correct(word.toLocaleLowerCase("ru")))
+  return words.every(word => spelling.spell(word) || spelling.spell(word.toLocaleLowerCase("ru")))
     ? line
     : "";
 }
@@ -271,9 +288,10 @@ export async function generatePostcardWishes({ apiKey, folderId, headline, direc
     throw new Error("Некорректное число вариантов текста");
   }
 
+  const spelling = await getRussianSpelling();
   const seenWishes = new Set();
   return wishes.map((value) => {
-    const wish = cleanWish(value);
+    const wish = cleanWish(value, spelling);
     if (!wish) return null;
     const wishKey = wish.match(russianWords).join(" ").toLocaleLowerCase("ru").replaceAll("ё", "е");
     if (seenWishes.has(wishKey)) return null;
