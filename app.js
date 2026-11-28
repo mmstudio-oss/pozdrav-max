@@ -1,4 +1,5 @@
 const API_BASE_URL = "https://mmstudio-oss-pozdrav-max-5bd2.twc1.net";
+const BOT_CHAT_URL = "https://max.ru/id744409967543_2_bot";
 const CARD_WIDTH = 1440;
 const CARD_HEIGHT = 1800;
 const READY_OCCASION = "mother";
@@ -36,6 +37,7 @@ let activeShare;
 let nextReadyCursor = null;
 let readySelection = null;
 let shareDraftDatabase;
+const preparedShares = new WeakMap();
 let launchUserId = shareDraftUser();
 let lastVersionCheck = 0;
 
@@ -297,54 +299,87 @@ function openMaxLink(event) {
   }
 }
 
-async function sendCard(imageData, button, status, { occasion, isCurrent = () => button.isConnected }) {
+function appendBotChatLink(status, href, after, label = "Открыть чат с ботом") {
+  const link = document.createElement("a");
+  link.href = href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.textContent = label;
+  link.addEventListener("click", openMaxLink);
+  status.append(" ", link, after);
+}
+
+async function sendCard(getImageData, button, status, { occasion, shareKey = button, isCurrent = () => button.isConnected }) {
   if (syncLaunchAccount()) return;
+  if (activeShare) {
+    setStatus("Завершите отправку предыдущей открытки.", false, status);
+    return;
+  }
   const request = {};
   const userId = shareDraftUser();
   activeShare = request;
   const canShare = () => activeShare === request && shareDraftUser() === userId && isCurrent();
+  const prepared = preparedShares.get(shareKey);
+  let draft;
   button.disabled = true;
-  setStatus("Готовим открытку к отправке…", false, status);
   try {
-    if (!getMaxInitData() || typeof window.WebApp?.shareMaxContent !== "function") {
+    if (!userId || typeof window.WebApp?.shareMaxContent !== "function") {
       throw new Error("Откройте мини-приложение в MAX, чтобы отправить открытку.");
     }
+    if (prepared?.userId === userId) {
+      setStatus("Выберите чат в MAX.", false, status);
+      // The bridge requires a fresh click. Open it before awaiting any other work.
+      const share = await window.WebApp.shareMaxContent({ mid: prepared.mid, chatType: "DIALOG" });
+      if (share?.status === "shared") {
+        await withShareDraft(userId, (store, key) => {
+          const saved = store.get(key);
+          saved.onsuccess = () => {
+            if (saved.result?.mid === prepared.mid) store.delete(key);
+          };
+          return saved;
+        }).catch(() => {});
+        preparedShares.delete(shareKey);
+        if (canShare()) {
+          button.textContent = prepared.label;
+          setStatus("Открытка отправлена.", false, status);
+        }
+      } else if (share?.status === "cancelled") {
+        if (canShare()) setStatus("", false, status);
+      } else {
+        throw new Error("MAX не вернул статус отправки.");
+      }
+      return;
+    }
+
+    setStatus("Готовим открытку к отправке…", false, status);
+    const label = button.textContent;
+    draft = { imageData: getImageData(), occasion };
     const result = await callApi("/api/send-card", {
-      imageData,
+      imageData: draft.imageData,
       caption: "🎁 Открытка из «Поздравь»"
     });
-
-    if (syncLaunchAccount() || !canShare()) return;
-    if (!result.mid) throw new Error("Не удалось подготовить открытку к отправке.");
-    setStatus("Выберите чат в MAX.", false, status);
-    const share = await window.WebApp.shareMaxContent({ mid: result.mid, chatType: "DIALOG" });
-    if (share?.status === "shared") {
-      await withShareDraft(userId, (store, key) => {
-        const saved = store.get(key);
-        saved.onsuccess = () => {
-          if (saved.result?.imageData === imageData) store.delete(key);
-        };
-        return saved;
-      }).catch(() => {});
-    }
-    if (canShare()) {
-      if (share?.status === "shared") setStatus("Открытка отправлена.", false, status);
-      else if (share?.status === "cancelled") setStatus("", false, status);
-    }
-  } catch (error) {
+    if (typeof result.mid !== "string" || !result.mid) throw new Error("Не удалось подготовить открытку к отправке.");
+    draft.mid = result.mid;
+    await withShareDraft(userId, (store, key) => store.put(draft, key)).catch(() => {});
+    if (syncLaunchAccount() || activeShare !== request) return;
+    preparedShares.set(shareKey, { userId, mid: result.mid, label });
     if (!canShare()) return;
-    setStatus(error.message || "Не удалось отправить открытку.", true, status);
-    if (error.code === "max_chat_required" && /^https:\/\/max\.ru\/[a-z0-9_][a-z0-9_.-]*$/i.test(error.botChatUrl)) {
-      const draft = { imageData, occasion };
-      await withShareDraft(userId, (store, key) => store.put(draft, key)).catch(() => {});
-      if (!canShare()) return;
-      const link = document.createElement("a");
-      link.href = error.botChatUrl;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      link.textContent = "Открыть чат с ботом";
-      link.addEventListener("click", openMaxLink);
-      status.append(" ", link, ". Затем вернитесь и повторите отправку.");
+    button.textContent = "Выбрать чат";
+    setStatus("Открытка готова. Нажмите «Выбрать чат».", false, status);
+  } catch (error) {
+    if (draft) await withShareDraft(userId, (store, key) => store.put(draft, key)).catch(() => {});
+    if (!canShare()) return;
+    if (prepared?.userId === userId) {
+      console.warn("MAX не открыл выбор чата:", error?.error?.code || error?.code);
+      setStatus("MAX не открыл выбор чата. Повторите попытку или", true, status);
+      appendBotChatLink(status, BOT_CHAT_URL, " и перешлите открытку оттуда.", "откройте чат с ботом");
+    } else if (error?.status === 401) {
+      setStatus("Не удалось подтвердить сеанс MAX. Откройте приложение заново и нажмите «Продолжить отправку открытки».", true, status);
+    } else {
+      setStatus(error?.message || "Не удалось подготовить открытку к отправке.", true, status);
+      if (error?.code === "max_chat_required" && /^https:\/\/max\.ru\/[a-z0-9_][a-z0-9_.-]*$/i.test(error.botChatUrl)) {
+        appendBotChatLink(status, error.botChatUrl, ". Затем вернитесь и повторите отправку.");
+      }
     }
   } finally {
     if (isCurrent()) {
@@ -355,27 +390,33 @@ async function sendCard(imageData, button, status, { occasion, isCurrent = () =>
   }
 }
 
-function createGeneratedCard(image, occasion, index, { greeting, savedImageData } = {}) {
+function createGeneratedCard(image, occasion, index, { greeting, draft } = {}) {
   const card = document.importNode(variantTemplate.content.firstElementChild, true);
   const canvas = card.querySelector("canvas");
   const status = card.querySelector(".js-card-status");
   const download = card.querySelector(".js-download");
   const send = card.querySelector(".js-send");
   canvas.setAttribute("aria-label", greeting ? `${greeting.headline} ${greeting.wish}` : `Открытка ${index + 1}`);
-  drawPostcard(canvas, image, !savedImageData, greeting);
+  drawPostcard(canvas, image, !draft, greeting);
+  if (draft?.mid) {
+    preparedShares.set(send, { userId: launchUserId, mid: draft.mid, label: send.textContent });
+    send.textContent = "Выбрать чат";
+  }
 
   download.addEventListener("click", () => downloadCard(canvas, fileName(occasion, index), status));
-  send.addEventListener("click", () => sendCard(savedImageData || canvas.toDataURL("image/png"), send, status, { occasion }));
+  send.addEventListener("click", () => sendCard(() => draft?.imageData || canvas.toDataURL("image/png"), send, status, { occasion }));
   return card;
 }
 
-function createReadyCard(image, imageData, occasion, index) {
+function createReadyCard(image, imageData, occasion, index, preparedMid) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "ready-catalog-thumb";
   button.setAttribute("aria-label", `Открыть готовую открытку ${index + 1}`);
 
   const isGif = /^data:image\/gif[;,]/i.test(imageData);
+  const sendLabel = isGif ? "Отправить GIF в MAX" : "Отправить в MAX";
+  if (preparedMid) preparedShares.set(button, { userId: launchUserId, mid: preparedMid, label: sendLabel });
   if (isGif) {
     image.alt = "";
     image.className = "ready-gif";
@@ -400,11 +441,12 @@ function createReadyCard(image, imageData, occasion, index) {
       readyModalCanvas.hidden = isGif;
       readySelection = {
         occasion,
+        shareKey: button,
         name: fileName(occasion, index, isGif ? "gif" : "png"),
         gifSource: isGif ? imageData : null
       };
       readyModalDownload.textContent = isGif ? "Скачать GIF" : "Скачать";
-      readyModalSend.textContent = isGif ? "Отправить GIF в MAX" : "Отправить в MAX";
+      readyModalSend.textContent = preparedShares.has(button) ? "Выбрать чат" : sendLabel;
       readyModalSend.disabled = false;
       setStatus("", false, readyModalStatus);
       readyModal.showModal();
@@ -625,9 +667,9 @@ readyModalDownload.addEventListener("click", () => {
 readyModalSend.addEventListener("click", () => {
   const selected = readySelection;
   if (!selected) return;
-  const imageData = selected.gifSource || readyModalCanvas.toDataURL("image/png");
-  sendCard(imageData, readyModalSend, readyModalStatus, {
+  sendCard(() => selected.gifSource || readyModalCanvas.toDataURL("image/png"), readyModalSend, readyModalStatus, {
     occasion: selected.occasion,
+    shareKey: selected.shareKey,
     isCurrent: () => readyModal.open && readySelection === selected
   });
 });
@@ -660,8 +702,8 @@ async function restoreShareDraft() {
     const isGif = draft.imageData.startsWith("data:image/gif;");
     resultsGrid.classList.toggle("ready-catalog", isGif);
     resultsGrid.append(isGif
-      ? createReadyCard(image, draft.imageData, draft.occasion, 0)
-      : createGeneratedCard(image, draft.occasion, 0, { savedImageData: draft.imageData }));
+      ? createReadyCard(image, draft.imageData, draft.occasion, 0, draft.mid)
+      : createGeneratedCard(image, draft.occasion, 0, { draft }));
     resultsTitle.textContent = "Открытка для отправки";
     resultsSection.hidden = false;
     resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
