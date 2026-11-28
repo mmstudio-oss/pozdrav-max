@@ -550,7 +550,7 @@ app.get("/health", (req, res) => {
     ok: true,
     service: "pozdrav-max-api",
     version: "4.12-full-ai-postcards",
-    postcardPromptVersion: "editorial-1",
+    postcardPromptVersion: "photo-calligraphy-1",
     imageModel: "aliceai-image-art-3.0",
     cloudPhotoLibraryConfigured: Boolean(PHOTO_LIBRARY_MANIFEST_URL),
     readyCardLibrarySupported: true,
@@ -621,7 +621,7 @@ app.post("/api/generate-postcards", async (req, res) => {
 
   const count = Number(variantCount) === 3 ? 3 : 2;
   const greetingOrder = [0, ...shuffle([1, 2])];
-  const directionOrder = shuffle([0, 1, 2]);
+  const directionOrder = shuffle([0, 1, 2].slice(0, count));
   const cancel = new AbortController();
   res.once("close", () => cancel.abort());
 
