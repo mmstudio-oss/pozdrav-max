@@ -37,6 +37,7 @@ app.use(express.json({ limit: "20mb" }));
 
 const rateMap = new Map();
 let photoManifestCache = null;
+let appLinkCache = null;
 const PHOTO_MANIFEST_CACHE_MS = 10 * 60 * 1000;
 const READY_CARD_PAGE_SIZE = 6;
 function rateAllowed(key, maxRequests, windowMs) {
@@ -95,14 +96,21 @@ function validateOrUseBrowserMode(initData) {
   return { userId: "browser-preview", user: { id: "browser-preview" }, authDate: Math.floor(Date.now() / 1000) };
 }
 
-function dataUrlToPngBuffer(imageData) {
-  if (typeof imageData !== "string" || !imageData.startsWith("data:image/png;base64,")) throw new Error("Ожидается PNG в формате data URL.");
-  const base64 = imageData.slice("data:image/png;base64,".length);
-  const buffer = Buffer.from(base64, "base64");
-  if (buffer.length === 0 || buffer.length > 8 * 1024 * 1024) throw new Error("PNG пустой или слишком большой.");
+function readPostcardAttachment(imageData) {
+  const header = typeof imageData === "string" && /^data:(image\/(png|gif));base64,/.exec(imageData);
+  if (!header) throw new Error("Ожидается открытка PNG или GIF.");
+  const [, contentType, extension] = header;
+  const buffer = Buffer.from(imageData.slice(header[0].length), "base64");
+  const maxSize = (extension === "gif" ? 12 : 8) * 1024 * 1024;
+  if (buffer.length === 0 || buffer.length > maxSize) throw new Error("Файл открытки пустой или слишком большой.");
+  if (extension === "gif") {
+    const signature = buffer.toString("ascii", 0, 6);
+    if (signature !== "GIF87a" && signature !== "GIF89a") throw new Error("Переданный файл не похож на GIF.");
+    return { buffer, contentType, extension, type: "file" };
+  }
   const pngSignature = Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]);
   if (buffer.length < 8 || !buffer.subarray(0, 8).equals(pngSignature)) throw new Error("Переданный файл не похож на PNG.");
-  return buffer;
+  return { buffer, contentType, extension, type: "image" };
 }
 
 function getOccasionMeta(occasion) {
@@ -519,8 +527,8 @@ function findImageToken(uploadInfo, uploadResult) {
   return "";
 }
 
-async function uploadPngToMax(pngBuffer) {
-  const createUpload = await maxFetch("https://platform-api2.max.ru/uploads?type=image", {
+async function uploadPostcardToMax({ buffer, contentType, extension, type }) {
+  const createUpload = await maxFetch(`https://platform-api2.max.ru/uploads?type=${type}`, {
     method: "POST",
     headers: { Authorization: BOT_TOKEN, Accept: "application/json" }
   });
@@ -528,7 +536,7 @@ async function uploadPngToMax(pngBuffer) {
     throw new Error(`MAX /uploads: ${createUpload.data?.message || createUpload.data?.error || createUpload.response.status}`);
   }
   const form = new FormData();
-  form.append("data", new Blob([pngBuffer], { type: "image/png" }), `pozdrav-${Date.now()}.png`);
+  form.append("data", new Blob([buffer], { type: contentType }), `pozdrav-${crypto.randomUUID()}.${extension}`);
   const uploaded = await maxFetch(createUpload.data.url, {
     method: "POST",
     headers: { Authorization: BOT_TOKEN },
@@ -537,14 +545,16 @@ async function uploadPngToMax(pngBuffer) {
   if (!uploaded.response.ok) {
     throw new Error(`MAX upload URL: ${uploaded.data?.message || uploaded.data?.error || uploaded.response.status}`);
   }
-  const token = findImageToken(createUpload.data, uploaded.data);
-  if (!token) throw new Error("MAX не вернул token изображения.");
+  const token = type === "image"
+    ? findImageToken(createUpload.data, uploaded.data)
+    : uploaded.data?.token || createUpload.data?.token;
+  if (typeof token !== "string" || !token) throw new Error("MAX не вернул токен открытки.");
   return token;
 }
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
-async function sendImageToUser({ userId, token, caption }) {
+async function sendPostcardToUser({ userId, type, token, caption }) {
   const delays = [0, 700, 1500, 3000];
   let lastError = "Неизвестная ошибка MAX.";
   for (let attempt = 0; attempt < delays.length; attempt += 1) {
@@ -558,7 +568,7 @@ async function sendImageToUser({ userId, token, caption }) {
       },
       body: JSON.stringify({
         text: caption || "🎁 Открытка из «Поздравь»",
-        attachments: [{ type: "image", payload: { token } }],
+        attachments: [{ type, payload: { token } }],
         notify: false
       })
     });
@@ -575,11 +585,28 @@ async function sendImageToUser({ userId, token, caption }) {
   throw new Error(`MAX /messages: ${lastError}`);
 }
 
+app.get("/api/app-link", async (req, res) => {
+  if (!appLinkCache || Date.now() >= appLinkCache.expiresAt) {
+    const promise = maxFetch("https://platform-api2.max.ru/me", {
+      headers: { Authorization: BOT_TOKEN, Accept: "application/json" },
+      signal: AbortSignal.timeout(6000)
+    }).then(({ response, data }) => {
+      const username = data?.username;
+      if (!response.ok || data?.is_bot !== true || typeof username !== "string" || !/^[a-z0-9_][a-z0-9_.-]{0,79}$/i.test(username)) return null;
+      return `https://max.ru/${username}?startapp`;
+    }).catch(() => null);
+    appLinkCache = { promise, expiresAt: Date.now() + 60000 };
+  }
+  const url = await appLinkCache.promise;
+  if (!url) return res.status(503).json({ error: "Ссылка запуска в MAX пока недоступна." });
+  res.json({ url });
+});
+
 app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14.8-ready-catalog",
+    version: "4.14.9-postcard-share",
     postcardPromptVersion: "integrated-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
@@ -744,11 +771,12 @@ app.post("/api/send-card", async (req, res) => {
     if (!rateAllowed(rateKey, 10, 10 * 60 * 1000)) {
       return res.status(429).json({ error: "Слишком много отправок. Попробуйте через несколько минут." });
     }
-    const pngBuffer = dataUrlToPngBuffer(imageData);
-    const imageToken = await uploadPngToMax(pngBuffer);
-    const mid = await sendImageToUser({
+    const postcard = readPostcardAttachment(imageData);
+    const token = await uploadPostcardToMax(postcard);
+    const mid = await sendPostcardToUser({
       userId: auth.userId,
-      token: imageToken,
+      type: postcard.type,
+      token,
       caption: typeof caption === "string" ? caption.slice(0, 300) : "🎁 Открытка из «Поздравь»"
     });
     res.json({ ok: true, mid });
@@ -766,5 +794,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14.8 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.9 запущен на порту ${PORT}`);
 });

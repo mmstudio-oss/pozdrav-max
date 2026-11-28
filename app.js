@@ -30,8 +30,9 @@ const readyModalStatus = document.getElementById("readyModalStatus");
 
 let mode = "create";
 let activeRequest;
+let activeShare;
 let nextReadyCursor = null;
-let readyFileName = "";
+let readySelection = null;
 
 function setStatus(message, isError = false, element = statusMessage) {
   element.textContent = message;
@@ -160,7 +161,10 @@ function downloadCard(canvas, name, status) {
   setStatus("PNG готов к сохранению.", false, status);
 }
 
-async function sendCard(canvas, button, status) {
+async function sendCard(imageData, button, status, isCurrent = () => button.isConnected) {
+  const request = {};
+  activeShare = request;
+  const canShare = () => activeShare === request && isCurrent();
   button.disabled = true;
   setStatus("Готовим открытку к отправке…", false, status);
   try {
@@ -168,17 +172,26 @@ async function sendCard(canvas, button, status) {
       throw new Error("Откройте мини-приложение в MAX, чтобы отправить открытку.");
     }
     const result = await callApi("/api/send-card", {
-      imageData: canvas.toDataURL("image/png"),
+      imageData,
       caption: "🎁 Открытка из «Поздравь»"
     });
 
+    if (!canShare()) return;
     if (!result.mid) throw new Error("Не удалось подготовить открытку к отправке.");
-    window.WebApp.shareMaxContent({ mid: result.mid, chatType: "DIALOG" });
     setStatus("Выберите чат в MAX.", false, status);
+    const share = await window.WebApp.shareMaxContent({ mid: result.mid, chatType: "DIALOG" });
+    if (canShare()) {
+      if (share?.status === "shared") setStatus("Открытка отправлена.", false, status);
+      else if (share?.status === "cancelled") setStatus("", false, status);
+    }
   } catch (error) {
-    setStatus(error.message || "Не удалось отправить открытку.", true, status);
+    if (canShare()) setStatus(error.message || "Не удалось отправить открытку.", true, status);
   } finally {
-    button.disabled = false;
+    if (isCurrent()) {
+      if (activeShare !== request) setStatus("", false, status);
+      button.disabled = false;
+    }
+    if (activeShare === request) activeShare = null;
   }
 }
 
@@ -192,7 +205,7 @@ function createGeneratedCard(image, occasion, index) {
   drawPostcard(canvas, image, true);
 
   download.addEventListener("click", () => downloadCard(canvas, fileName(occasion, index), status));
-  send.addEventListener("click", () => sendCard(canvas, send, status));
+  send.addEventListener("click", () => sendCard(canvas.toDataURL("image/png"), send, status));
   return card;
 }
 
@@ -225,9 +238,13 @@ function createReadyCard(image, imageData, occasion, index) {
       else drawPostcard(readyModalCanvas, fullSizeImage, false);
       readyModalImage.hidden = !isGif;
       readyModalCanvas.hidden = isGif;
-      readyFileName = fileName(occasion, index, isGif ? "gif" : "png");
+      readySelection = {
+        name: fileName(occasion, index, isGif ? "gif" : "png"),
+        gifSource: isGif ? imageData : null
+      };
       readyModalDownload.textContent = isGif ? "Скачать GIF" : "Скачать";
-      readyModalSend.textContent = isGif ? "Отправить кадр в MAX" : "Отправить в MAX";
+      readyModalSend.textContent = isGif ? "Отправить GIF в MAX" : "Отправить в MAX";
+      readyModalSend.disabled = false;
       setStatus("", false, readyModalStatus);
       readyModal.showModal();
     } catch {
@@ -384,19 +401,25 @@ readyModal.addEventListener("click", (event) => {
   }
 });
 readyModal.addEventListener("close", () => {
-  if (!readyModal.open) readyModalImage.removeAttribute("src");
+  if (!readyModal.open) {
+    readySelection = null;
+    readyModalImage.removeAttribute("src");
+  }
 });
 readyModalDownload.addEventListener("click", () => {
-  if (readyModalImage.hidden) {
-    downloadCard(readyModalCanvas, readyFileName, readyModalStatus);
+  if (!readySelection) return;
+  if (!readySelection.gifSource) {
+    downloadCard(readyModalCanvas, readySelection.name, readyModalStatus);
   } else {
-    downloadImage(readyModalImage.src, readyFileName);
+    downloadImage(readySelection.gifSource, readySelection.name);
     setStatus("GIF готов к сохранению.", false, readyModalStatus);
   }
 });
 readyModalSend.addEventListener("click", () => {
-  if (!readyModalImage.hidden) drawPostcard(readyModalCanvas, readyModalImage, false);
-  sendCard(readyModalCanvas, readyModalSend, readyModalStatus);
+  const selected = readySelection;
+  if (!selected) return;
+  const imageData = selected.gifSource || readyModalCanvas.toDataURL("image/png");
+  sendCard(imageData, readyModalSend, readyModalStatus, () => readyModal.open && readySelection === selected);
 });
 
 document.getElementById("developerContact").addEventListener("click", (event) => {
