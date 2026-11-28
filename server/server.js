@@ -556,8 +556,8 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.13.1-full-ai-postcards",
-    postcardPromptVersion: "occasion-designs-2",
+    version: "4.13.2-full-ai-postcards",
+    postcardPromptVersion: "occasion-designs-3",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
     cloudPhotoLibraryConfigured: Boolean(PHOTO_LIBRARY_MANIFEST_URL),
@@ -726,5 +726,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.13.1 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.13.2 запущен на порту ${PORT}`);
 });
