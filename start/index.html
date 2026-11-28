@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Поздравь</title>
+  <script>
+    const destination = new URL("../", window.location.href);
+    destination.search = window.location.search;
+    destination.hash = window.location.hash;
+    destination.searchParams.set("max_launch", Date.now().toString(36));
+    window.location.replace(destination.href);
+  </script>
+</head>
+<body>
+  <noscript><a href="../">Открыть «Поздравь»</a></noscript>
+</body>
+</html>

@@ -14,6 +14,7 @@ const variantCountInput = document.getElementById("variantCount");
 const creationFields = document.getElementById("creationFields");
 const generateButton = document.getElementById("generateButton");
 const retryCatalogButton = document.getElementById("retryCatalog");
+const resumeShareButton = document.getElementById("resumeShare");
 const statusMessage = document.getElementById("statusMessage");
 const resultsSection = document.getElementById("resultsSection");
 const resultsTitle = document.getElementById("resultsTitle");
@@ -35,6 +36,8 @@ let activeShare;
 let nextReadyCursor = null;
 let readySelection = null;
 let shareDraftDatabase;
+let launchUserId = shareDraftUser();
+let lastVersionCheck = 0;
 
 function setStatus(message, isError = false, element = statusMessage) {
   element.textContent = message;
@@ -295,10 +298,11 @@ function openMaxLink(event) {
 }
 
 async function sendCard(imageData, button, status, { occasion, isCurrent = () => button.isConnected }) {
+  if (syncLaunchAccount()) return;
   const request = {};
   const userId = shareDraftUser();
   activeShare = request;
-  const canShare = () => activeShare === request && isCurrent();
+  const canShare = () => activeShare === request && shareDraftUser() === userId && isCurrent();
   button.disabled = true;
   setStatus("Готовим открытку к отправке…", false, status);
   try {
@@ -310,7 +314,7 @@ async function sendCard(imageData, button, status, { occasion, isCurrent = () =>
       caption: "🎁 Открытка из «Поздравь»"
     });
 
-    if (!canShare()) return;
+    if (syncLaunchAccount() || !canShare()) return;
     if (!result.mid) throw new Error("Не удалось подготовить открытку к отправке.");
     setStatus("Выберите чат в MAX.", false, status);
     const share = await window.WebApp.shareMaxContent({ mid: result.mid, chatType: "DIALOG" });
@@ -425,6 +429,7 @@ function clearResults() {
 }
 
 async function loadCards({ more = false } = {}) {
+  if (syncLaunchAccount()) return;
   const ready = mode === "ready";
   if (more && (!ready || activeRequest || !nextReadyCursor)) return;
   activeRequest?.abort();
@@ -454,6 +459,7 @@ async function loadCards({ more = false } = {}) {
   } else {
     clearResults();
     retryCatalogButton.hidden = true;
+    resumeShareButton.hidden = true;
     formFields.disabled = !ready;
     generateButton.textContent = ready ? "СОЗДАТЬ" : "Создаём открытки…";
     setStatus(ready ? "Загружаем открытки ко Дню матери…" : "Создаём иллюстрации и поздравления. Это может занять пару минут.");
@@ -475,6 +481,7 @@ async function loadCards({ more = false } = {}) {
       ]);
     }
     if (controller.signal.aborted) throw new Error("Загрузка прервана.");
+    if (syncLaunchAccount()) return;
     const cards = decoded.filter(({ status }) => status === "fulfilled").map(({ value }) => value);
     if (!cards.length && !more) throw new Error("Не удалось открыть изображения. Попробуйте ещё раз.");
 
@@ -522,12 +529,13 @@ async function loadCards({ more = false } = {}) {
       formFields.disabled = false;
       generateButton.textContent = "СОЗДАТЬ";
       moreReadyButton.disabled = false;
+      refreshShareDraftButton();
     }
   }
 }
 
-function changeMode(nextMode) {
-  if (nextMode === mode) return;
+function changeMode(nextMode, { fresh = false } = {}) {
+  if (nextMode === mode && !fresh) return;
   activeRequest?.abort();
   activeRequest = null;
   mode = nextMode;
@@ -539,9 +547,47 @@ function changeMode(nextMode) {
   formFields.disabled = false;
   generateButton.textContent = "СОЗДАТЬ";
   retryCatalogButton.hidden = true;
+  resumeShareButton.hidden = true;
   clearResults();
   setStatus("");
   if (ready) loadCards();
+  else refreshShareDraftButton();
+}
+
+function syncLaunchAccount(fresh = false) {
+  const userId = shareDraftUser();
+  if (!fresh && userId === launchUserId) return false;
+  launchUserId = userId;
+  activeShare = null;
+  if (readyModal.open) readyModal.close();
+  readySelection = null;
+  readyModalImage.removeAttribute("src");
+  readyModalCanvas.getContext("2d").clearRect(0, 0, readyModalCanvas.width, readyModalCanvas.height);
+  form.reset();
+  changeMode("create", { fresh: true });
+  return true;
+}
+
+async function checkPublishedVersion() {
+  const now = Date.now();
+  if (document.hidden || now - lastVersionCheck < 30000) return;
+  lastVersionCheck = now;
+  try {
+    const manifest = new URL("release.json", window.location.href);
+    manifest.searchParams.set("_", String(now));
+    const response = await fetch(manifest, { cache: "no-store" });
+    if (!response.ok) return;
+    const { version } = await response.json();
+    const current = document.documentElement.dataset.version;
+    if (!/^\d+\.\d+\.\d+$/.test(version) || version.localeCompare(current, "en", { numeric: true }) <= 0) return;
+    if (activeRequest || activeShare || !resultsSection.hidden) return;
+    const destination = new URL(window.location.href);
+    if (destination.searchParams.get("pozdrav_release") === version) return;
+    destination.searchParams.set("pozdrav_release", version);
+    window.location.replace(destination.href);
+  } catch {
+    // Keep the current screen usable if the version check is unavailable.
+  }
 }
 
 createModeButton.addEventListener("click", () => changeMode("create"));
@@ -586,12 +632,31 @@ readyModalSend.addEventListener("click", () => {
   });
 });
 
-async function restoreShareDraft() {
+function canResumeShareDraft() {
+  return mode === "create" && !activeRequest && resultsSection.hidden;
+}
+
+async function refreshShareDraftButton() {
+  const userId = launchUserId;
+  resumeShareButton.hidden = true;
+  if (!userId || !canResumeShareDraft()) return;
   try {
-    const draft = await withShareDraft(shareDraftUser(), (store, key) => store.get(key));
+    const key = await withShareDraft(userId, (store, id) => store.getKey(id));
+    if (launchUserId === userId && key !== undefined && canResumeShareDraft()) resumeShareButton.hidden = false;
+  } catch {
+    // A browser can disable local storage.
+  }
+}
+
+async function restoreShareDraft() {
+  if (syncLaunchAccount() || !canResumeShareDraft()) return;
+  const userId = launchUserId;
+  resumeShareButton.disabled = true;
+  try {
+    const draft = await withShareDraft(userId, (store, key) => store.get(key));
     if (!draft) return;
     const image = await loadImage(draft.imageData);
-    if (mode !== "create" || activeRequest || !resultsSection.hidden) return;
+    if (syncLaunchAccount() || userId !== launchUserId || !canResumeShareDraft()) return;
     const isGif = draft.imageData.startsWith("data:image/gif;");
     resultsGrid.classList.toggle("ready-catalog", isGif);
     resultsGrid.append(isGif
@@ -599,11 +664,26 @@ async function restoreShareDraft() {
       : createGeneratedCard(image, draft.occasion, 0, { savedImageData: draft.imageData }));
     resultsTitle.textContent = "Открытка для отправки";
     resultsSection.hidden = false;
+    resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch {
     // A browser can disable local storage. The current session still works.
+  } finally {
+    resumeShareButton.disabled = false;
+    refreshShareDraftButton();
   }
 }
 
+resumeShareButton.addEventListener("click", restoreShareDraft);
+window.addEventListener("pageshow", (event) => {
+  syncLaunchAccount(event.persisted);
+  checkPublishedVersion();
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    syncLaunchAccount();
+    checkPublishedVersion();
+  }
+});
 document.getElementById("developerContact")?.addEventListener("click", openMaxLink);
 
 try {
@@ -611,4 +691,6 @@ try {
 } catch (error) {
   console.warn("MAX Bridge пока недоступен:", error);
 }
-restoreShareDraft();
+form.reset();
+if (!syncLaunchAccount()) refreshShareDraftButton();
+checkPublishedVersion();
