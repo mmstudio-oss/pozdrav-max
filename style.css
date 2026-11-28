@@ -1,17 +1,17 @@
 * { box-sizing: border-box; }
 
 @font-face {
-  font-family: "Marck Script";
-  src: url("./fonts/marck-script-cyrillic.woff2") format("woff2");
+  font-family: "Noto Serif Card";
+  src: url("./fonts/noto-serif-bold-cyrillic.woff") format("woff");
+  font-weight: 700;
   font-display: swap;
-  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
 }
 
 @font-face {
-  font-family: "Marck Script";
-  src: url("./fonts/marck-script-latin.woff2") format("woff2");
+  font-family: "Noto Sans Card";
+  src: url("./fonts/noto-sans-bold-cyrillic.woff") format("woff");
+  font-weight: 700;
   font-display: swap;
-  unicode-range: U+0000-00FF, U+2000-206F, U+2212;
 }
 
 :root {
@@ -153,7 +153,7 @@ form .button { min-height: 51px; margin-top: 16px; }
 
 #resultsTitle { margin: 0 0 14px; font-size: 20px; letter-spacing: -.025em; }
 #resultsStatus:not(:empty) { margin: -6px 0 12px; }
-.results-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.results-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 14px; }
 .variant-card { min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 16px; }
 .canvas-wrap { width: 100%; overflow: hidden; border-radius: 11px; background: var(--soft); }
 canvas { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; }

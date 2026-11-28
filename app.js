@@ -1,6 +1,7 @@
 const API_BASE_URL = "https://mmstudio-oss-pozdrav-max-5bd2.twc1.net";
 const CARD_WIDTH = 1440;
 const CARD_HEIGHT = 1800;
+const READY_OCCASION = "mother";
 
 const createModeButton = document.getElementById("createMode");
 const readyModeButton = document.getElementById("readyMode");
@@ -147,10 +148,10 @@ function drawFullBleed(ctx, image, width, height) {
   drawBand(edgeLength, sourceLength - edgeLength, start, targetLength - start);
 }
 
-function fitGreetings(ctx, text, family, style, maxWidth, maxHeight, maxSize) {
+function fitGreetings(ctx, text, family, maxWidth, maxHeight, maxSize) {
   const words = text.trim().replace(/(^| )(а|в|и|к|о|с|у|до|за|из|на|не|об|от|по) (?=\S)/giu, "$1$2\u00a0").split(" ");
   for (let size = maxSize; ; size = Math.max(20, Math.floor(size * 0.9))) {
-    const font = `${style} ${size}px ${family}`;
+    const font = `700 ${size}px ${family}`;
     ctx.font = font;
     const lines = [""];
     for (const word of words) {
@@ -183,9 +184,9 @@ function fitGreetings(ctx, text, family, style, maxWidth, maxHeight, maxSize) {
 }
 
 function drawGreeting(ctx, greeting, width, height) {
-  const textWidth = width * 0.82;
-  const headline = fitGreetings(ctx, greeting.headline, '"Marck Script", Georgia, serif', "normal", textWidth, height * 0.19, 135);
-  const wish = fitGreetings(ctx, greeting.wish, "Georgia, serif", "italic", textWidth, height * 0.13, 55);
+  const textWidth = width * 0.84;
+  const headline = fitGreetings(ctx, greeting.headline, '"Noto Serif Card", Georgia, serif', textWidth, height * 0.18, 122);
+  const wish = fitGreetings(ctx, greeting.wish, '"Noto Sans Card", system-ui, sans-serif', textWidth, height * 0.15, 65);
   const gap = Math.round(height * 0.012);
   const blockHeight = headline.height + wish.height + gap;
   const textTop = Math.max(height * 0.065, height * 0.2 - blockHeight / 2);
@@ -204,8 +205,8 @@ function drawGreeting(ctx, greeting, width, height) {
   const darkText = brightness[120] >= 144;
   const edge = darkText ? brightness[24] : brightness[215];
   const shade = darkText
-    ? Math.min(0.64, Math.max(0, (167 - edge) / Math.max(1, 245 - edge)))
-    : Math.min(0.65, Math.max(0, (edge - 100) / Math.max(1, edge - 24)));
+    ? Math.min(0.68, Math.max(0, (177 - edge) / Math.max(1, 245 - edge)))
+    : Math.min(0.68, Math.max(0, (edge - 94) / Math.max(1, edge - 24)));
   const shadeColor = darkText ? "252,242,229" : "25,15,29";
   const ink = darkText ? "#2b1729" : "#fff9eb";
 
@@ -222,13 +223,11 @@ function drawGreeting(ctx, greeting, width, height) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillStyle = ink;
-  ctx.shadowColor = `rgba(${shadeColor},0.7)`;
-  ctx.shadowBlur = 6;
   let top = textTop;
   for (const block of [headline, wish]) {
     ctx.font = block.font;
     for (const line of block.lines) {
-      ctx.fillText(line, width / 2, top + block.leading / 2, textWidth);
+      ctx.fillText(line, Math.round(width / 2), Math.round(top + block.leading / 2), textWidth);
       top += block.leading;
     }
     top += gap;
@@ -295,7 +294,7 @@ function openMaxLink(event) {
   }
 }
 
-async function sendCard(imageData, button, status, isCurrent = () => button.isConnected) {
+async function sendCard(imageData, button, status, { occasion, isCurrent = () => button.isConnected }) {
   const request = {};
   const userId = shareDraftUser();
   activeShare = request;
@@ -332,7 +331,7 @@ async function sendCard(imageData, button, status, isCurrent = () => button.isCo
     if (!canShare()) return;
     setStatus(error.message || "Не удалось отправить открытку.", true, status);
     if (error.code === "max_chat_required" && /^https:\/\/max\.ru\/[a-z0-9_][a-z0-9_.-]*$/i.test(error.botChatUrl)) {
-      const draft = { imageData, occasion: occasionInput.value };
+      const draft = { imageData, occasion };
       await withShareDraft(userId, (store, key) => store.put(draft, key)).catch(() => {});
       if (!canShare()) return;
       const link = document.createElement("a");
@@ -362,7 +361,7 @@ function createGeneratedCard(image, occasion, index, { greeting, savedImageData 
   drawPostcard(canvas, image, !savedImageData, greeting);
 
   download.addEventListener("click", () => downloadCard(canvas, fileName(occasion, index), status));
-  send.addEventListener("click", () => sendCard(savedImageData || canvas.toDataURL("image/png"), send, status));
+  send.addEventListener("click", () => sendCard(savedImageData || canvas.toDataURL("image/png"), send, status, { occasion }));
   return card;
 }
 
@@ -396,6 +395,7 @@ function createReadyCard(image, imageData, occasion, index) {
       readyModalImage.hidden = !isGif;
       readyModalCanvas.hidden = isGif;
       readySelection = {
+        occasion,
         name: fileName(occasion, index, isGif ? "gif" : "png"),
         gifSource: isGif ? imageData : null
       };
@@ -428,7 +428,7 @@ async function loadCards({ more = false } = {}) {
   const ready = mode === "ready";
   if (more && (!ready || activeRequest || !nextReadyCursor)) return;
   activeRequest?.abort();
-  const occasion = occasionInput.value;
+  const occasion = ready ? READY_OCCASION : occasionInput.value;
   const count = Number(variantCountInput.value);
   const payload = ready ? { occasion, variantCount: 6, cursor: more ? nextReadyCursor : null } : {
     occasion,
@@ -456,7 +456,7 @@ async function loadCards({ more = false } = {}) {
     retryCatalogButton.hidden = true;
     formFields.disabled = !ready;
     generateButton.textContent = ready ? "СОЗДАТЬ" : "Создаём открытки…";
-    setStatus(ready ? "Загружаем готовые открытки…" : "Создаём иллюстрации и поздравления. Это может занять пару минут.");
+    setStatus(ready ? "Загружаем открытки ко Дню матери…" : "Создаём иллюстрации и поздравления. Это может занять пару минут.");
   }
 
   try {
@@ -469,7 +469,10 @@ async function loadCards({ more = false } = {}) {
       return { image: await loadImage(source), imageData: source, greeting };
     }));
     if (!ready && decoded.some(item => item.status === "fulfilled" && item.value.greeting)) {
-      await document.fonts?.load('100px "Marck Script"', "С днём рождения! 8 Марта").catch(() => {});
+      await Promise.allSettled([
+        document.fonts?.load('700 100px "Noto Serif Card"', "Ёё, День матери!"),
+        document.fonts?.load('700 64px "Noto Sans Card"', "Ёё, День матери!")
+      ]);
     }
     if (controller.signal.aborted) throw new Error("Загрузка прервана.");
     const cards = decoded.filter(({ status }) => status === "fulfilled").map(({ value }) => value);
@@ -481,7 +484,7 @@ async function loadCards({ more = false } = {}) {
       : createGeneratedCard(image, occasion, index, { greeting }));
     resultsGrid.classList.toggle("ready-catalog", ready);
     resultsGrid.append(...elements);
-    resultsTitle.textContent = ready ? "Готовые открытки" : "Ваши открытки";
+    resultsTitle.textContent = ready ? "День матери" : "Ваши открытки";
     resultsSection.hidden = false;
     if (ready) {
       nextReadyCursor = typeof nextCursor === "string" ? nextCursor : null;
@@ -543,9 +546,6 @@ function changeMode(nextMode) {
 
 createModeButton.addEventListener("click", () => changeMode("create"));
 readyModeButton.addEventListener("click", () => changeMode("ready"));
-occasionInput.addEventListener("change", () => {
-  if (mode === "ready") loadCards();
-});
 retryCatalogButton.addEventListener("click", () => loadCards());
 moreReadyButton.addEventListener("click", () => loadCards({ more: Boolean(nextReadyCursor) }));
 form.addEventListener("submit", (event) => {
@@ -580,7 +580,10 @@ readyModalSend.addEventListener("click", () => {
   const selected = readySelection;
   if (!selected) return;
   const imageData = selected.gifSource || readyModalCanvas.toDataURL("image/png");
-  sendCard(imageData, readyModalSend, readyModalStatus, () => readyModal.open && readySelection === selected);
+  sendCard(imageData, readyModalSend, readyModalStatus, {
+    occasion: selected.occasion,
+    isCurrent: () => readyModal.open && readySelection === selected
+  });
 });
 
 async function restoreShareDraft() {
