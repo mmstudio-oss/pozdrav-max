@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#6f4ef6" />
   <title>Поздравь</title>
   <script src="https://st.max.ru/js/max-web-app.js"></script>
-  <link rel="stylesheet" href="style.css?v=4.13.3" />
+  <link rel="stylesheet" href="style.css?v=4.14" />
 </head>
 <body>
   <main class="app">
@@ -73,6 +73,15 @@
 
             <label for="details">Что добавить в рисунок <span class="optional">· по желанию</span></label>
             <input id="details" type="text" maxlength="85" placeholder="Например, море и чайки" />
+
+            <label for="photo">Фото для открытки <span class="optional">· по желанию</span></label>
+            <input id="photo" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="photoHint photoMessage" />
+            <p id="photoHint" class="photo-hint">JPG, PNG или WebP до 15 МБ. При генерации фото остаётся на устройстве.</p>
+            <p id="photoMessage" class="status" role="status"></p>
+            <div id="photoPreview" class="photo-preview" hidden>
+              <img id="photoThumbnail" alt="Выбранное фото" width="64" height="64" />
+              <button id="photoRemove" class="photo-remove" type="button">Убрать фото</button>
+            </div>
             <button id="generateButton" class="button button-primary" type="submit">СОЗДАТЬ</button>
           </div>
         </fieldset>
@@ -112,8 +121,8 @@
       <p id="readyModalStatus" class="status" role="status"></p>
     </dialog>
 
-    <footer>Поздравь · v4.13.3</footer>
+    <footer>Поздравь · v4.14</footer>
   </main>
-  <script src="app.js?v=4.13.3" defer></script>
+  <script src="app.js?v=4.14" defer></script>
 </body>
 </html>

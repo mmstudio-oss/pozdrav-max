@@ -2,17 +2,8 @@ const API_BASE_URL = "https://mmstudio-oss-pozdrav-max-5bd2.twc1.net";
 const CARD_WIDTH = 1440;
 const CARD_HEIGHT = 1800;
 const SIGNATURE_HEIGHT = 64;
-const GREETING_AREAS = {
-  left: [0.08, 0.16, 0.43, 0.60],
-  right: [0.49, 0.16, 0.43, 0.60],
-  top: [0.12, 0.10, 0.76, 0.36],
-  center: [0.12, 0.24, 0.76, 0.52]
-};
-const GREETING_INKS = {
-  gold: ["#ffe5a8", "#241708"],
-  light: ["#fff5e8", "#211324"],
-  dark: ["#321934", "#fff5e7"]
-};
+const PHOTO_MAX_BYTES = 15 * 1024 * 1024;
+const PHOTO_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
 const createModeButton = document.getElementById("createMode");
 const readyModeButton = document.getElementById("readyMode");
@@ -21,6 +12,11 @@ const formFields = document.getElementById("formFields");
 const occasionInput = document.getElementById("occasion");
 const nameInput = document.getElementById("name");
 const detailsInput = document.getElementById("details");
+const photoInput = document.getElementById("photo");
+const photoPreview = document.getElementById("photoPreview");
+const photoThumbnail = document.getElementById("photoThumbnail");
+const photoRemove = document.getElementById("photoRemove");
+const photoMessage = document.getElementById("photoMessage");
 const variantCountInput = document.getElementById("variantCount");
 const creationFields = document.getElementById("creationFields");
 const generateButton = document.getElementById("generateButton");
@@ -40,6 +36,9 @@ const readyModalStatus = document.getElementById("readyModalStatus");
 let mode = "create";
 let activeRequest;
 let readyFileName = "";
+let selectedPhoto;
+let photoSelection = 0;
+let photoLoading = false;
 
 function setStatus(message, isError = false, element = statusMessage) {
   element.textContent = message;
@@ -80,75 +79,101 @@ function loadImage(source) {
   return image.decode().then(() => image);
 }
 
-function fitGreetingText(ctx, text, fontFamily, fontStyle, width, height, maxSize) {
-  let fitted;
-  const words = text.split(" ");
-  for (let size = Math.floor(maxSize); size >= 10; size = Math.floor(size * 0.9)) {
-    const font = `${fontStyle} ${size}px ${fontFamily}`;
-    const leading = Math.ceil(size * 1.24);
-    ctx.font = font;
-    const lines = [];
-    let line = "";
-    for (const word of words) {
-      const next = line ? `${line} ${word}` : word;
-      if (line && ctx.measureText(next).width > width) {
-        lines.push(line);
-        line = word;
-      } else {
-        line = next;
-      }
-    }
-    lines.push(line);
-    fitted = { font, lines, leading, height: lines.length * leading };
-    if (fitted.height <= height && lines.every(content => ctx.measureText(content).width <= width)) break;
-  }
-  return fitted;
+function discardSelectedPhoto() {
+  if (selectedPhoto) URL.revokeObjectURL(selectedPhoto.url);
+  selectedPhoto = null;
+  photoThumbnail.removeAttribute("src");
+  photoPreview.hidden = true;
 }
 
-function drawGreeting(ctx, { headline, wish, placement, ink }, { x, y, width, height }) {
-  const [left, top, fractionWidth, fractionHeight] = GREETING_AREAS[placement];
-  const textWidth = width * fractionWidth;
-  const textHeight = height * fractionHeight;
-  const centerX = x + width * left + textWidth / 2;
-  const title = fitGreetingText(ctx, headline, '"Marck Script", Georgia, serif', "normal",
-    textWidth, textHeight * 0.55, Math.min(116, textWidth * 0.22));
-  const message = fitGreetingText(ctx, wish, "Georgia, serif", "italic",
-    textWidth, textHeight * 0.40, Math.min(52, textWidth * 0.092));
-  const gap = Math.min(26, textHeight * 0.04);
-  let lineTop = y + height * top + (textHeight - title.height - message.height - gap) / 2;
+async function choosePhoto() {
+  const selection = ++photoSelection;
+  const file = photoInput.files[0];
+  discardSelectedPhoto();
+  photoLoading = false;
+  setStatus("", false, photoMessage);
+  if (!file) return;
 
-  const [color, shadow] = GREETING_INKS[ink];
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = color;
-  ctx.shadowColor = shadow;
-  ctx.shadowBlur = 7;
-  for (const block of [title, message]) {
-    ctx.font = block.font;
-    for (const line of block.lines) {
-      ctx.fillText(line, centerX, lineTop + block.leading / 2, textWidth);
-      lineTop += block.leading;
+  const supported = PHOTO_TYPES.has(file.type) || (!file.type && /\.(?:jpe?g|png|webp)$/iu.test(file.name));
+  if (!supported || file.size > PHOTO_MAX_BYTES) {
+    photoInput.value = "";
+    setStatus("Выберите JPG, PNG или WebP размером до 15 МБ.", true, photoMessage);
+    return;
+  }
+
+  photoLoading = true;
+  const url = URL.createObjectURL(file);
+  try {
+    const image = await loadImage(url);
+    if (selection !== photoSelection) return;
+    selectedPhoto = { url, image };
+    photoThumbnail.src = url;
+    photoPreview.hidden = false;
+    setStatus("", false, photoMessage);
+  } catch (error) {
+    if (selection === photoSelection) {
+      photoInput.value = "";
+      setStatus("Не удалось открыть фото. Выберите другой файл.", true, photoMessage);
     }
-    lineTop += gap;
+  } finally {
+    if (selectedPhoto?.url !== url) URL.revokeObjectURL(url);
+    if (selection === photoSelection) photoLoading = false;
   }
 }
 
-function drawPostcard(canvas, image, generated, greeting) {
+function containedRect(image, x, y, width, height) {
+  const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+  const imageWidth = image.naturalWidth * scale;
+  const imageHeight = image.naturalHeight * scale;
+  return [x + (width - imageWidth) / 2, y + (height - imageHeight) / 2, imageWidth, imageHeight];
+}
+
+function panelMatte(image, photoOnTop) {
+  const sample = document.createElement("canvas");
+  sample.width = 1;
+  sample.height = 1;
+  const ctx = sample.getContext("2d");
+  const band = Math.max(1, Math.floor(image.naturalHeight / 12));
+  const edge = photoOnTop ? 0 : image.naturalHeight - band;
+  ctx.drawImage(image, 0, edge, image.naturalWidth, band, 0, 0, 1, 1);
+  const [red, green, blue] = ctx.getImageData(0, 0, 1, 1).data;
+  return `rgb(${red}, ${green}, ${blue})`;
+}
+
+function drawPhotoComposition(ctx, panel, photo, width, height, position) {
+  const photoOnTop = position === "top";
+  const panelHeight = Math.round(height * 0.46);
+  const photoHeight = height - panelHeight;
+  const panelY = photoOnTop ? photoHeight : 0;
+  const photoY = photoOnTop ? 0 : panelHeight;
+  const padding = 36;
+
+  ctx.fillStyle = panelMatte(panel, photoOnTop);
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(panel, ...containedRect(panel, 0, panelY, width, panelHeight));
+
+  const [x, y, photoWidth, photoHeightFitted] = containedRect(
+    photo, padding, photoY + padding, width - padding * 2, photoHeight - padding * 2
+  );
+  const border = 10;
+  ctx.save();
+  ctx.shadowColor = "#21162155";
+  ctx.shadowBlur = 28;
+  ctx.fillStyle = "#fff5e7";
+  ctx.fillRect(x - border, y - border, photoWidth + border * 2, photoHeightFitted + border * 2);
+  ctx.restore();
+  ctx.drawImage(photo, x, y, photoWidth, photoHeightFitted);
+}
+
+function drawPostcard(canvas, image, generated, photo, photoPosition) {
   const ctx = canvas.getContext("2d", { alpha: false });
   const imageAreaHeight = canvas.height - (generated ? SIGNATURE_HEIGHT : 0);
-  const scale = Math.min(canvas.width / image.naturalWidth, imageAreaHeight / image.naturalHeight);
-  const width = image.naturalWidth * scale;
-  const height = image.naturalHeight * scale;
-  const x = (canvas.width - width) / 2;
-  const y = (imageAreaHeight - height) / 2;
   ctx.fillStyle = "#f7f4ef";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(image, x, y, width, height);
-
-  if (greeting) {
-    ctx.save();
-    drawGreeting(ctx, greeting, { x, y, width, height });
-    ctx.restore();
+  if (photo) {
+    drawPhotoComposition(ctx, image, photo, canvas.width, imageAreaHeight, photoPosition);
+  } else {
+    ctx.drawImage(image, ...containedRect(image, 0, 0, canvas.width, imageAreaHeight));
   }
 
   if (generated) {
@@ -196,14 +221,14 @@ async function sendCard(canvas, button, status) {
   }
 }
 
-function createGeneratedCard(image, occasion, index, greeting) {
+function createGeneratedCard(image, occasion, index, photo, photoPosition) {
   const card = document.importNode(variantTemplate.content.firstElementChild, true);
   const canvas = card.querySelector("canvas");
   const status = card.querySelector(".js-card-status");
   const download = card.querySelector(".js-download");
   const send = card.querySelector(".js-send");
-  canvas.setAttribute("aria-label", greeting ? `${greeting.headline} ${greeting.wish}` : `Открытка ${index + 1}`);
-  drawPostcard(canvas, image, true, greeting);
+  canvas.setAttribute("aria-label", photo ? `Открытка с фото ${index + 1}` : `Открытка ${index + 1}`);
+  drawPostcard(canvas, image, true, photo, photoPosition);
 
   download.addEventListener("click", () => downloadCard(canvas, fileName(occasion, index), status));
   send.addEventListener("click", () => sendCard(canvas, send, status));
@@ -243,12 +268,13 @@ async function loadCards() {
   const ready = mode === "ready";
   const occasion = occasionInput.value;
   const count = Number(variantCountInput.value);
+  const photo = ready ? null : selectedPhoto?.image;
   const payload = ready ? { occasion, variantCount: 18 } : {
     occasion,
     recipientName: nameInput.value.trim(),
     details: detailsInput.value.trim(),
     variantCount: count,
-    typeset: true
+    photoCard: Boolean(photo)
   };
 
   const controller = new AbortController();
@@ -263,26 +289,28 @@ async function loadCards() {
   retryCatalogButton.hidden = true;
   formFields.disabled = !ready;
   generateButton.textContent = ready ? "СОЗДАТЬ" : "Создаём открытки…";
-  setStatus(ready ? "Загружаем готовые открытки…" : "Создаём иллюстрации и подбираем поздравления. Это может занять пару минут.");
+  setStatus(ready ? "Загружаем готовые открытки…" : "Яндекс рисует открытки и надписи. Это может занять пару минут.");
 
   try {
     const path = ready ? "/api/ready-card-variants" : "/api/generate-postcards";
     const { images } = await callApi(path, payload, controller.signal);
     if (!Array.isArray(images) || !images.length) throw new Error("Сервис пока не вернул открытки.");
 
-    const decoded = await Promise.allSettled(images.map(async ({ imageData, greeting }) => ({
-      image: await loadImage(imageData), greeting
-    })));
-    if (images.some(({ greeting }) => greeting)) {
-      await document.fonts?.load('400 100px "Marck Script"', "С днём рождения! 8 Марта").catch(() => {});
+    const validImages = photo ? images.filter(({ photoPosition }) => photoPosition === "top" || photoPosition === "bottom") : images;
+    if (!validImages.length) {
+      throw new Error("Режим с фото пока недоступен. Попробуйте чуть позже.");
     }
+    const decoded = await Promise.allSettled(validImages.map(async ({ imageData, photoPosition }) => ({
+      image: await loadImage(imageData), photoPosition
+    })));
     if (controller.signal.aborted) throw new Error("Загрузка прервана.");
     const cards = decoded.filter(({ status }) => status === "fulfilled").map(({ value }) => value);
     if (!cards.length) throw new Error("Не удалось открыть изображения. Попробуйте ещё раз.");
 
-    const createCard = ready ? createReadyCard : createGeneratedCard;
     resultsGrid.classList.toggle("ready-catalog", ready);
-    resultsGrid.append(...cards.map(({ image, greeting }, index) => createCard(image, occasion, index, greeting)));
+    resultsGrid.append(...cards.map(({ image, photoPosition }, index) => ready
+      ? createReadyCard(image, occasion, index)
+      : createGeneratedCard(image, occasion, index, photo, photoPosition)));
     resultsTitle.textContent = ready ? "Готовые открытки" : "Ваши открытки";
     resultsSection.hidden = false;
     if (!ready && cards.length < count) {
@@ -335,8 +363,20 @@ occasionInput.addEventListener("change", () => {
   if (mode === "ready") loadCards();
 });
 retryCatalogButton.addEventListener("click", loadCards);
+photoInput.addEventListener("change", choosePhoto);
+photoRemove.addEventListener("click", () => {
+  photoSelection += 1;
+  photoLoading = false;
+  discardSelectedPhoto();
+  photoInput.value = "";
+  photoInput.focus();
+});
 form.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (photoLoading) {
+    setStatus("Подождите, пока откроется фото.", false, photoMessage);
+    return;
+  }
   if (mode === "create" && !activeRequest) loadCards();
 });
 
