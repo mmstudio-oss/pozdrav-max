@@ -256,7 +256,7 @@ export function personalizePostcard(headline, wish, name) {
 function cleanWish(value, spelling, { minWords, maxWords, maxLength }) {
   if (typeof value !== "string") return "";
   const line = value.normalize("NFC").trim().replace(/ +/g, " ");
-  if (line.length > maxLength || !/^[а-яё ,.!?…—–\-]+$/iu.test(line)) return "";
+  if (line.length > maxLength || !/^[А-ЯЁ][а-яёА-ЯЁ ,—–\-]*[.!?…]$/u.test(line)) return "";
   const words = line.match(russianWords) || [];
   if (words.length < minWords || words.length > maxWords) return "";
   return words.every(word => spelling.spell(word) || spelling.spell(word.toLocaleLowerCase("ru")))
@@ -270,7 +270,7 @@ const textInstructions = ({ minWords, maxWords, maxLength }) => [
   `Пожелание — одно естественное предложение из ${minWords}–${maxWords} слов, максимум ${maxLength} символов.`,
   "Пиши ясным современным русским языком, обычными словами. Каждое пожелание о чём-то своём.",
   "Без иностранных слов, жаргона, транслита, неологизмов и обращений по имени.",
-  "Учитывай настроение оформления и адресата, если он явно задан поводом.",
+  "Учитывай адресата, если он задан поводом. Пожелай ему чего-то хорошего, не описывай рисунок и не сравнивай жизнь с его предметами.",
   "Избегай штампов, натянутых рифм и перечислений. Не выдумывай возраст, родство и события.",
   "Для нейтральных поводов без известного адресата избегай фамильярности. Без эмодзи, кавычек и переносов строк."
 ].join(" ");
@@ -330,12 +330,28 @@ export async function generatePostcardWishes({ apiKey, folderId, headline, direc
   });
 }
 
-export function buildPostcardPrompt({ direction, headline, wish, details, single = false, variantIndex = 0 }) {
-  const hint = typeof details === "string"
+function drawingHint(details) {
+  return typeof details === "string"
     ? details.normalize("NFC").replace(/[\p{Cc}\s]+/gu, " ").trim()
       .slice(0, MAX_DRAWING_DETAILS_LENGTH).replace(/[\uD800-\uDBFF]$/, "")
     : "";
+}
 
+export function buildPostcardArtworkPrompt({ direction, details, variantIndex = 0 }) {
+  const hint = drawingHint(details);
+  const scene = hint
+    ? `Главный сюжет рисунка «${hint}». Стиль — ${defaultDrawingStyles[variantIndex] ?? defaultDrawingStyles[0]}.`
+    : direction.split(". ").filter(sentence => !/надпис|заголов|кириллиц|букв|текст(?!ур)/iu.test(sentence)).join(". ");
+  return [
+    "Премиальная вертикальная иллюстрация открытки во весь кадр. Яркие гармоничные цвета.",
+    scene.replace(/\.?$/u, "."),
+    "Главные детали в нижних двух третях. Верхняя треть — спокойная часть фона, с естественным светом, без мелких объектов.",
+    "Только рисунок. Ни букв, ни слов, ни цифр, ни логотипов во всём кадре. Без рамок и полей."
+  ].join(" ");
+}
+
+export function buildPostcardPrompt({ direction, headline, wish, details, single = false, variantIndex = 0 }) {
+  const hint = drawingHint(details);
   if (hint) {
     const subject = `Премиальная вертикальная открытка. Главный сюжет «${hint}». Соблюди все указания к рисунку.`;
     const style = ` Стиль по умолчанию — ${defaultDrawingStyles[variantIndex] ?? defaultDrawingStyles[0]}.`;

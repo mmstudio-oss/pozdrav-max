@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import crypto from "node:crypto";
 import {
+  buildPostcardArtworkPrompt,
   buildPostcardPrompt,
   personalizePostcard,
   generatePostcardWishes,
@@ -614,8 +615,8 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14.12-bot-first",
-    postcardPromptVersion: "integrated-russian-1",
+    version: "4.14.13-russian-lettering",
+    postcardPromptVersion: "typeset-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
     cloudPhotoLibraryConfigured: Boolean(PHOTO_LIBRARY_MANIFEST_URL),
@@ -684,7 +685,7 @@ app.post("/api/ready-card-variants", async (req, res) => {
 });
 
 app.post("/api/generate-postcards", async (req, res) => {
-  const { initData, occasion = "birthday", recipientName, details, variantCount } = req.body || {};
+  const { initData, occasion = "birthday", recipientName, details, variantCount, typesetGreeting } = req.body || {};
   let auth;
   try {
     auth = validateOrUseBrowserMode(initData);
@@ -724,10 +725,14 @@ app.post("/api/generate-postcards", async (req, res) => {
     console.warn(`Используем готовый текст для открыток: ${error.message}`);
   }
 
-  const results = await Promise.allSettled(selected.map(([direction, fallbackWish], index) => {
+  const results = await Promise.allSettled(selected.map(async ([direction, fallbackWish], index) => {
     const greeting = personalizePostcard(headline, wishes?.[index] || fallbackWish, name);
-    const prompt = buildPostcardPrompt({ ...greeting, direction, details, single, variantIndex: index });
-    return requestYandexImage(prompt, "medium", cancel.signal);
+    const artwork = { direction, details, variantIndex: index };
+    const prompt = typesetGreeting === true
+      ? buildPostcardArtworkPrompt(artwork)
+      : buildPostcardPrompt({ ...artwork, ...greeting, single });
+    const image = await requestYandexImage(prompt, "medium", cancel.signal);
+    return typesetGreeting === true ? { ...image, greeting } : image;
   }));
   if (cancel.signal.aborted) return;
 
@@ -811,5 +816,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14.12 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.13 запущен на порту ${PORT}`);
 });
