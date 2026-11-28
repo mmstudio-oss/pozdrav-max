@@ -556,7 +556,7 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14.2-full-ai-postcards",
+    version: "4.14.3-full-ai-postcards",
     postcardPromptVersion: "integrated-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
@@ -634,8 +634,9 @@ app.post("/api/generate-postcards", async (req, res) => {
 
   const requestedCount = Number(variantCount);
   const count = requestedCount === 1 || requestedCount === 3 ? requestedCount : 2;
-  const { headline, variants } = getPostcardOccasion(occasion);
-  const selected = shuffle(variants).slice(0, count);
+  const single = count === 1;
+  const { headline, variants, singleVariant } = getPostcardOccasion(occasion);
+  const selected = single ? [singleVariant] : shuffle(variants).slice(0, count);
   const cancel = new AbortController();
   res.once("close", () => cancel.abort());
 
@@ -646,7 +647,8 @@ app.post("/api/generate-postcards", async (req, res) => {
       folderId: YANDEX_FOLDER_ID,
       headline,
       directions: selected.map(([direction]) => direction),
-      signal: cancel.signal
+      signal: cancel.signal,
+      single
     });
   } catch (error) {
     if (cancel.signal.aborted) return;
@@ -655,7 +657,7 @@ app.post("/api/generate-postcards", async (req, res) => {
 
   const results = await Promise.allSettled(selected.map(([direction, fallbackWish], index) => {
     const greeting = personalizePostcard(headline, wishes?.[index] || fallbackWish, name);
-    const prompt = buildPostcardPrompt({ ...greeting, direction, details });
+    const prompt = buildPostcardPrompt({ ...greeting, direction, details, single });
     return requestYandexImage(prompt, "medium", cancel.signal);
   }));
   if (cancel.signal.aborted) return;
@@ -730,5 +732,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14.2 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.3 запущен на порту ${PORT}`);
 });
