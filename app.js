@@ -1,6 +1,7 @@
 const API_BASE_URL = "https://mmstudio-oss-pozdrav-max-5bd2.twc1.net";
 const CARD_WIDTH = 1440;
 const CARD_HEIGHT = 1800;
+const SIGNATURE_HEIGHT = 64;
 
 const createModeButton = document.getElementById("createMode");
 const readyModeButton = document.getElementById("readyMode");
@@ -70,27 +71,21 @@ function loadImage(source) {
 
 function drawPostcard(canvas, image, generated) {
   const ctx = canvas.getContext("2d", { alpha: false });
-  const scale = (generated ? Math.max : Math.min)(
-    canvas.width / image.naturalWidth, canvas.height / image.naturalHeight
-  );
+  const imageAreaHeight = canvas.height - (generated ? SIGNATURE_HEIGHT : 0);
+  const scale = Math.min(canvas.width / image.naturalWidth, imageAreaHeight / image.naturalHeight);
   const width = image.naturalWidth * scale;
   const height = image.naturalHeight * scale;
   ctx.fillStyle = "#f7f4ef";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(image, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+  ctx.drawImage(image, (canvas.width - width) / 2, (imageAreaHeight - height) / 2, width, height);
 
   if (generated) {
     ctx.save();
     ctx.font = "500 25px system-ui, sans-serif";
     ctx.textAlign = "center";
-    ctx.textBaseline = "bottom";
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.56)";
-    ctx.lineWidth = 2;
-    ctx.lineJoin = "round";
-    ctx.fillStyle = "#fff";
-    const signature = "создано в Поздравь";
-    ctx.strokeText(signature, canvas.width / 2, canvas.height - 32);
-    ctx.fillText(signature, canvas.width / 2, canvas.height - 32);
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#514840";
+    ctx.fillText("создано в Поздравь", canvas.width / 2, imageAreaHeight + SIGNATURE_HEIGHT / 2);
     ctx.restore();
   }
 }
