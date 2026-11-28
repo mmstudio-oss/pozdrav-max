@@ -38,6 +38,7 @@ app.use(express.json({ limit: "20mb" }));
 const rateMap = new Map();
 let photoManifestCache = null;
 const PHOTO_MANIFEST_CACHE_MS = 10 * 60 * 1000;
+const READY_CARD_PAGE_SIZE = 6;
 function rateAllowed(key, maxRequests, windowMs) {
   const now = Date.now();
   const current = rateMap.get(key);
@@ -449,11 +450,11 @@ async function getCloudPhotoVariants({ occasion, visualStyle, variantCount }) {
   return images;
 }
 
-async function getReadyCardVariantsFromCloud({ occasion, visualStyle, variantCount }) {
+async function getReadyCardVariantsFromCloud({ occasion, visualStyle, variantCount, cursor }) {
   const loaded = await loadPhotoManifest();
   const entries = getReadyManifestEntries(loaded.manifest, occasion, visualStyle);
-
-  if (!entries.length) return [];
+  const paginated = cursor !== undefined;
+  if (!entries.length && !cursor) return { images: [], nextCursor: null };
 
   const urls = new Map();
   for (const entry of entries) {
@@ -464,24 +465,33 @@ async function getReadyCardVariantsFromCloud({ occasion, visualStyle, variantCou
       console.warn("Пропускаем путь к готовой открытке:", error.message);
     }
   }
-  const candidates = shuffle(urls.values());
-  const images = [];
+  const candidates = paginated ? [...urls.values()] : shuffle(urls.values());
+  const revision = paginated
+    ? crypto.createHash("sha256").update(JSON.stringify([occasion, visualStyle, [...urls.keys()]])).digest("hex").slice(0, 20)
+    : "";
+  const [requestedRevision, requestedOffset] = cursor?.split(":") ?? [];
+  const offset = cursor ? Number(requestedOffset) : 0;
+  if (cursor && (requestedRevision !== revision || offset >= candidates.length)) return null;
 
-  for (let i = 0; i < candidates.length && images.length < variantCount;) {
-    const batch = candidates.slice(i, i + Math.min(6, variantCount - images.length));
+  const images = [];
+  let index = offset;
+
+  while (index < candidates.length && images.length < variantCount) {
+    const batch = candidates.slice(index, index + Math.min(READY_CARD_PAGE_SIZE, variantCount - images.length));
     const results = await Promise.allSettled(batch.map(downloadCloudPhoto));
     for (const result of results) {
       if (result.status === "fulfilled") images.push({ imageData: result.value });
       else console.warn("Пропускаем готовую открытку из S3:", result.reason.message);
     }
-    i += batch.length;
+    index += batch.length;
   }
 
-  if (!images.length) {
+  if (!images.length && !cursor) {
     throw new Error("Не удалось загрузить ни одной готовой открытки из облачной базы.");
   }
 
-  return images;
+  const nextCursor = paginated && index < candidates.length ? `${revision}:${index}` : null;
+  return { images, nextCursor };
 }
 
 function findImageToken(uploadInfo, uploadResult) {
@@ -556,7 +566,7 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14.4-full-ai-postcards",
+    version: "4.14.6-ready-catalog",
     postcardPromptVersion: "integrated-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
@@ -594,18 +604,29 @@ app.post("/api/photo-variants", async (req, res) => {
 
 app.post("/api/ready-card-variants", async (req, res) => {
   try {
-    const { initData, occasion = "birthday", visualStyle, variantCount = 12 } = req.body || {};
+    const { initData, occasion = "birthday", visualStyle, variantCount = 12, cursor } = req.body || {};
     const auth = validateOrUseBrowserMode(initData);
-    const count = Math.min(18, Math.max(1, Math.floor(Number(variantCount)) || 12));
+    if (cursor != null && (typeof cursor !== "string" || !/^[a-f0-9]{20}:[1-9]\d{0,14}$/.test(cursor))) {
+      return res.status(400).json({ error: "Некорректная страница каталога." });
+    }
+    const count = cursor === undefined
+      ? Math.min(18, Math.max(1, Math.floor(Number(variantCount)) || 12))
+      : READY_CARD_PAGE_SIZE;
     const rateKey = `ready-cards:${auth.userId}`;
 
     if (!rateAllowed(rateKey, 60, 10 * 60 * 1000)) {
       return res.status(429).json({ error: "Слишком много запросов к базе готовых открыток. Попробуйте через несколько минут." });
     }
 
-    const images = await getReadyCardVariantsFromCloud({ occasion, visualStyle, variantCount: count });
-    if (!images.length) return res.status(404).json({ error: "Для этого повода пока нет готовых открыток." });
-    res.json({ ok: true, provider: "timeweb-s3-ready", images });
+    const page = await getReadyCardVariantsFromCloud({ occasion, visualStyle, variantCount: count, cursor });
+    if (!page) return res.status(409).json({ error: "Каталог обновился. Загрузите его заново." });
+    if (!page.images.length && !cursor) {
+      return res.status(404).json({ error: "Для этого повода пока нет готовых открыток." });
+    }
+    const { images, nextCursor } = page;
+    res.json(cursor === undefined
+      ? { ok: true, provider: "timeweb-s3-ready", images }
+      : { ok: true, provider: "timeweb-s3-ready", images, nextCursor });
   } catch (error) {
     console.error(error);
     const message = error instanceof Error ? error.message : "Внутренняя ошибка сервера.";
@@ -732,5 +753,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14.4 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.6 запущен на порту ${PORT}`);
 });

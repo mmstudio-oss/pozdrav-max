@@ -18,6 +18,8 @@ const resultsSection = document.getElementById("resultsSection");
 const resultsTitle = document.getElementById("resultsTitle");
 const resultsStatus = document.getElementById("resultsStatus");
 const resultsGrid = document.getElementById("resultsGrid");
+const moreReadyButton = document.getElementById("moreReady");
+const readyPageStatus = document.getElementById("readyPageStatus");
 const variantTemplate = document.getElementById("variantTemplate");
 const readyModal = document.getElementById("readyModal");
 const readyModalCanvas = document.getElementById("readyModalCanvas");
@@ -27,6 +29,7 @@ const readyModalStatus = document.getElementById("readyModalStatus");
 
 let mode = "create";
 let activeRequest;
+let nextReadyCursor = null;
 let readyFileName = "";
 
 function setStatus(message, isError = false, element = statusMessage) {
@@ -183,7 +186,7 @@ function createGeneratedCard(image, occasion, index) {
   return card;
 }
 
-function createReadyCard(image, occasion, index) {
+function createReadyCard(image, imageData, occasion, index) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "ready-catalog-thumb";
@@ -196,11 +199,20 @@ function createReadyCard(image, occasion, index) {
   drawPostcard(canvas, image, false);
   button.append(canvas);
 
-  button.addEventListener("click", () => {
-    drawPostcard(readyModalCanvas, image, false);
-    readyFileName = fileName(occasion, index);
-    setStatus("", false, readyModalStatus);
-    readyModal.showModal();
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const fullSizeImage = await loadImage(imageData);
+      if (!button.isConnected || readyModal.open) return;
+      drawPostcard(readyModalCanvas, fullSizeImage, false);
+      readyFileName = fileName(occasion, index);
+      setStatus("", false, readyModalStatus);
+      readyModal.showModal();
+    } catch {
+      if (button.isConnected) setStatus("Не удалось открыть открытку. Попробуйте ещё раз.", true, readyPageStatus);
+    } finally {
+      button.disabled = false;
+    }
   });
   return button;
 }
@@ -208,15 +220,21 @@ function createReadyCard(image, occasion, index) {
 function clearResults() {
   resultsSection.hidden = true;
   setStatus("", false, resultsStatus);
+  setStatus("", false, readyPageStatus);
   resultsGrid.replaceChildren();
+  nextReadyCursor = null;
+  moreReadyButton.hidden = true;
+  moreReadyButton.disabled = false;
+  moreReadyButton.textContent = "Ещё открытки";
 }
 
-async function loadCards() {
-  activeRequest?.abort();
+async function loadCards({ more = false } = {}) {
   const ready = mode === "ready";
+  if (more && (!ready || activeRequest || !nextReadyCursor)) return;
+  activeRequest?.abort();
   const occasion = occasionInput.value;
   const count = Number(variantCountInput.value);
-  const payload = ready ? { occasion, variantCount: 18 } : {
+  const payload = ready ? { occasion, variantCount: 6, cursor: more ? nextReadyCursor : null } : {
     occasion,
     recipientName: nameInput.value.trim(),
     details: detailsInput.value.trim(),
@@ -231,27 +249,49 @@ async function loadCards() {
     controller.abort();
   }, ready ? 45000 : 120000);
 
-  clearResults();
-  retryCatalogButton.hidden = true;
-  formFields.disabled = !ready;
-  generateButton.textContent = ready ? "СОЗДАТЬ" : "Создаём открытки…";
-  setStatus(ready ? "Загружаем готовые открытки…" : "Яндекс рисует открытки и надписи. Это может занять пару минут.");
+  const focusNext = more && document.activeElement === moreReadyButton;
+  if (more) {
+    moreReadyButton.disabled = true;
+    moreReadyButton.textContent = "Загружаем…";
+    setStatus("", false, readyPageStatus);
+  } else {
+    clearResults();
+    retryCatalogButton.hidden = true;
+    formFields.disabled = !ready;
+    generateButton.textContent = ready ? "СОЗДАТЬ" : "Создаём открытки…";
+    setStatus(ready ? "Загружаем готовые открытки…" : "Яндекс рисует открытки и надписи. Это может занять пару минут.");
+  }
 
   try {
     const path = ready ? "/api/ready-card-variants" : "/api/generate-postcards";
-    const { images } = await callApi(path, payload, controller.signal);
-    if (!Array.isArray(images) || !images.length) throw new Error("Сервис пока не вернул открытки.");
+    const { images, nextCursor } = await callApi(path, payload, controller.signal);
+    if (!Array.isArray(images) || (!images.length && !more)) throw new Error("Сервис пока не вернул открытки.");
 
-    const decoded = await Promise.allSettled(images.map(({ imageData }) => loadImage(imageData)));
+    const decoded = await Promise.allSettled(images.map(async ({ imageData }) => ({
+      image: await loadImage(imageData),
+      imageData
+    })));
     if (controller.signal.aborted) throw new Error("Загрузка прервана.");
     const cards = decoded.filter(({ status }) => status === "fulfilled").map(({ value }) => value);
-    if (!cards.length) throw new Error("Не удалось открыть изображения. Попробуйте ещё раз.");
+    if (!cards.length && !more) throw new Error("Не удалось открыть изображения. Попробуйте ещё раз.");
 
-    const createCard = ready ? createReadyCard : createGeneratedCard;
+    const startIndex = resultsGrid.childElementCount;
+    const elements = cards.map(({ image, imageData }, index) => ready
+      ? createReadyCard(image, imageData, occasion, startIndex + index)
+      : createGeneratedCard(image, occasion, index));
     resultsGrid.classList.toggle("ready-catalog", ready);
-    resultsGrid.append(...cards.map((image, index) => createCard(image, occasion, index)));
+    resultsGrid.append(...elements);
     resultsTitle.textContent = ready ? "Готовые открытки" : "Ваши открытки";
     resultsSection.hidden = false;
+    if (ready) {
+      nextReadyCursor = typeof nextCursor === "string" ? nextCursor : null;
+      moreReadyButton.hidden = !nextReadyCursor;
+      moreReadyButton.textContent = "Ещё открытки";
+      if (more && !cards.length) {
+        setStatus(nextReadyCursor ? "На этой странице не удалось открыть открытки." : "Все доступные открытки показаны.", false, readyPageStatus);
+      }
+      if (focusNext) elements[0]?.focus();
+    }
     if (!ready && cards.length < count) {
       setStatus(`Удалось создать ${cards.length} из ${count} открыток.`, false, resultsStatus);
     }
@@ -259,14 +299,18 @@ async function loadCards() {
     setStatus("");
   } catch (error) {
     if (activeRequest !== controller) return;
-    if (ready && error.status === 404) {
+    const message = timedOut
+      ? "Прошло слишком много времени. Попробуйте ещё раз."
+      : error.message || "Не удалось загрузить открытки. Попробуйте ещё раз.";
+    if (more) {
+      if (error.status === 409) nextReadyCursor = null;
+      moreReadyButton.textContent = nextReadyCursor ? "Ещё открытки" : "Обновить каталог";
+      setStatus(message, true, readyPageStatus);
+    } else if (ready && error.status === 404) {
       setStatus("Для этого повода пока нет готовых открыток.");
     } else {
       retryCatalogButton.hidden = !ready;
-      const message = timedOut
-        ? "Прошло слишком много времени. Попробуйте ещё раз."
-        : error.message;
-      setStatus(message || "Не удалось загрузить открытки. Попробуйте ещё раз.", true);
+      setStatus(message, true);
     }
   } finally {
     clearTimeout(timeout);
@@ -274,6 +318,7 @@ async function loadCards() {
       activeRequest = null;
       formFields.disabled = false;
       generateButton.textContent = "СОЗДАТЬ";
+      moreReadyButton.disabled = false;
     }
   }
 }
@@ -301,7 +346,8 @@ readyModeButton.addEventListener("click", () => changeMode("ready"));
 occasionInput.addEventListener("change", () => {
   if (mode === "ready") loadCards();
 });
-retryCatalogButton.addEventListener("click", loadCards);
+retryCatalogButton.addEventListener("click", () => loadCards());
+moreReadyButton.addEventListener("click", () => loadCards({ more: Boolean(nextReadyCursor) }));
 form.addEventListener("submit", (event) => {
   event.preventDefault();
   if (mode === "create" && !activeRequest) loadCards();

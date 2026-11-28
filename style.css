@@ -145,7 +145,8 @@ form .button { min-height: 51px; margin-top: 16px; }
 canvas { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; }
 .variant-actions { display: grid; gap: 6px; margin-top: 9px; }
 
-.ready-catalog { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.ready-catalog { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.catalog-more { margin-top: 14px; }
 
 .ready-catalog-thumb {
   min-width: 0;
