@@ -1,6 +1,6 @@
 {
   "name": "pozdrav-max-api",
-  "version": "4.13.2",
+  "version": "4.13.3",
   "private": true,
   "type": "module",
   "description": "Поздравь: генерация открыток в Yandex AI и каталог в Timeweb S3",
@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "cors": "^2.8.5",
-    "express": "^5.1.0"
+    "dictionary-ru": "^3.0.0",
+    "express": "^5.1.0",
+    "nspell": "^2.1.5"
   }
 }

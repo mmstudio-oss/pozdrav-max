@@ -3,8 +3,8 @@ import cors from "cors";
 import crypto from "node:crypto";
 import {
   buildPostcardPrompt,
-  fallbackPostcardCopy,
-  generatePostcardCopy,
+  personalizePostcard,
+  generatePostcardWishes,
   getPostcardOccasion,
   normalizeRecipientName,
   POSTCARD_TEXT_MODEL
@@ -556,8 +556,8 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.13.2-full-ai-postcards",
-    postcardPromptVersion: "occasion-designs-3",
+    version: "4.13.3-full-ai-postcards",
+    postcardPromptVersion: "artwork-and-russian-text-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
     cloudPhotoLibraryConfigured: Boolean(PHOTO_LIBRARY_MANIFEST_URL),
@@ -615,12 +615,17 @@ app.post("/api/ready-card-variants", async (req, res) => {
 });
 
 app.post("/api/generate-postcards", async (req, res) => {
-  const { initData, occasion = "birthday", recipientName, details, variantCount } = req.body || {};
+  const { initData, occasion = "birthday", recipientName, details, variantCount, typeset } = req.body || {};
   let auth;
   try {
     auth = validateOrUseBrowserMode(initData);
   } catch (error) {
     return res.status(401).json({ error: error.message });
+  }
+
+  const name = normalizeRecipientName(recipientName);
+  if (typeof recipientName === "string" && recipientName.trim() && !name && typeset === true) {
+    return res.status(400).json({ error: "Напишите имя русскими буквами или оставьте поле пустым." });
   }
 
   if (!rateAllowed(`gen:${auth.userId}`, 3, 10 * 60 * 1000)) {
@@ -630,17 +635,15 @@ app.post("/api/generate-postcards", async (req, res) => {
   const count = Number(variantCount) === 3 ? 3 : 2;
   const { headline, variants } = getPostcardOccasion(occasion);
   const selected = shuffle(variants).slice(0, count);
-  const name = normalizeRecipientName(recipientName);
   const cancel = new AbortController();
   res.once("close", () => cancel.abort());
 
-  let copy;
+  let wishes;
   try {
-    copy = await generatePostcardCopy({
+    wishes = await generatePostcardWishes({
       apiKey: YANDEX_API_KEY,
       folderId: YANDEX_FOLDER_ID,
       headline,
-      name,
       directions: selected.map(([direction]) => direction),
       signal: cancel.signal
     });
@@ -649,10 +652,12 @@ app.post("/api/generate-postcards", async (req, res) => {
     console.warn(`Используем готовый текст для открыток: ${error.message}`);
   }
 
-  const results = await Promise.allSettled(selected.map(([direction, fallbackWish], index) => {
-    const greeting = copy?.[index] || fallbackPostcardCopy(headline, fallbackWish, name);
-    const prompt = buildPostcardPrompt({ ...greeting, direction, details });
-    return requestYandexImage(prompt, "medium", cancel.signal);
+  const results = await Promise.allSettled(selected.map(async ([direction, fallbackWish, placement, ink], index) => {
+    const greeting = personalizePostcard(headline, wishes?.[index] || fallbackWish, name);
+    const layout = typeset === true ? { placement, ink } : undefined;
+    const prompt = buildPostcardPrompt({ ...greeting, direction, details, layout });
+    const image = await requestYandexImage(prompt, "medium", cancel.signal);
+    return layout ? { ...image, greeting: { ...greeting, ...layout } } : image;
   }));
   if (cancel.signal.aborted) return;
 
@@ -726,5 +731,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.13.2 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.13.3 запущен на порту ${PORT}`);
 });

@@ -2,6 +2,17 @@ const API_BASE_URL = "https://mmstudio-oss-pozdrav-max-5bd2.twc1.net";
 const CARD_WIDTH = 1440;
 const CARD_HEIGHT = 1800;
 const SIGNATURE_HEIGHT = 64;
+const GREETING_AREAS = {
+  left: [0.08, 0.16, 0.43, 0.60],
+  right: [0.49, 0.16, 0.43, 0.60],
+  top: [0.12, 0.10, 0.76, 0.36],
+  center: [0.12, 0.24, 0.76, 0.52]
+};
+const GREETING_INKS = {
+  gold: ["#ffe5a8", "#241708"],
+  light: ["#fff5e8", "#211324"],
+  dark: ["#321934", "#fff5e7"]
+};
 
 const createModeButton = document.getElementById("createMode");
 const readyModeButton = document.getElementById("readyMode");
@@ -69,15 +80,76 @@ function loadImage(source) {
   return image.decode().then(() => image);
 }
 
-function drawPostcard(canvas, image, generated) {
+function fitGreetingText(ctx, text, fontFamily, fontStyle, width, height, maxSize) {
+  let fitted;
+  const words = text.split(" ");
+  for (let size = Math.floor(maxSize); size >= 10; size = Math.floor(size * 0.9)) {
+    const font = `${fontStyle} ${size}px ${fontFamily}`;
+    const leading = Math.ceil(size * 1.24);
+    ctx.font = font;
+    const lines = [];
+    let line = "";
+    for (const word of words) {
+      const next = line ? `${line} ${word}` : word;
+      if (line && ctx.measureText(next).width > width) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = next;
+      }
+    }
+    lines.push(line);
+    fitted = { font, lines, leading, height: lines.length * leading };
+    if (fitted.height <= height && lines.every(content => ctx.measureText(content).width <= width)) break;
+  }
+  return fitted;
+}
+
+function drawGreeting(ctx, { headline, wish, placement, ink }, { x, y, width, height }) {
+  const [left, top, fractionWidth, fractionHeight] = GREETING_AREAS[placement];
+  const textWidth = width * fractionWidth;
+  const textHeight = height * fractionHeight;
+  const centerX = x + width * left + textWidth / 2;
+  const title = fitGreetingText(ctx, headline, '"Marck Script", Georgia, serif', "normal",
+    textWidth, textHeight * 0.55, Math.min(116, textWidth * 0.22));
+  const message = fitGreetingText(ctx, wish, "Georgia, serif", "italic",
+    textWidth, textHeight * 0.40, Math.min(52, textWidth * 0.092));
+  const gap = Math.min(26, textHeight * 0.04);
+  let lineTop = y + height * top + (textHeight - title.height - message.height - gap) / 2;
+
+  const [color, shadow] = GREETING_INKS[ink];
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = color;
+  ctx.shadowColor = shadow;
+  ctx.shadowBlur = 7;
+  for (const block of [title, message]) {
+    ctx.font = block.font;
+    for (const line of block.lines) {
+      ctx.fillText(line, centerX, lineTop + block.leading / 2, textWidth);
+      lineTop += block.leading;
+    }
+    lineTop += gap;
+  }
+}
+
+function drawPostcard(canvas, image, generated, greeting) {
   const ctx = canvas.getContext("2d", { alpha: false });
   const imageAreaHeight = canvas.height - (generated ? SIGNATURE_HEIGHT : 0);
   const scale = Math.min(canvas.width / image.naturalWidth, imageAreaHeight / image.naturalHeight);
   const width = image.naturalWidth * scale;
   const height = image.naturalHeight * scale;
+  const x = (canvas.width - width) / 2;
+  const y = (imageAreaHeight - height) / 2;
   ctx.fillStyle = "#f7f4ef";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(image, (canvas.width - width) / 2, (imageAreaHeight - height) / 2, width, height);
+  ctx.drawImage(image, x, y, width, height);
+
+  if (greeting) {
+    ctx.save();
+    drawGreeting(ctx, greeting, { x, y, width, height });
+    ctx.restore();
+  }
 
   if (generated) {
     ctx.save();
@@ -124,14 +196,14 @@ async function sendCard(canvas, button, status) {
   }
 }
 
-function createGeneratedCard(image, occasion, index) {
-  const card = variantTemplate.content.firstElementChild.cloneNode(true);
+function createGeneratedCard(image, occasion, index, greeting) {
+  const card = document.importNode(variantTemplate.content.firstElementChild, true);
   const canvas = card.querySelector("canvas");
   const status = card.querySelector(".js-card-status");
   const download = card.querySelector(".js-download");
   const send = card.querySelector(".js-send");
-  canvas.setAttribute("aria-label", `Открытка ${index + 1}`);
-  drawPostcard(canvas, image, true);
+  canvas.setAttribute("aria-label", greeting ? `${greeting.headline} ${greeting.wish}` : `Открытка ${index + 1}`);
+  drawPostcard(canvas, image, true, greeting);
 
   download.addEventListener("click", () => downloadCard(canvas, fileName(occasion, index), status));
   send.addEventListener("click", () => sendCard(canvas, send, status));
@@ -175,7 +247,8 @@ async function loadCards() {
     occasion,
     recipientName: nameInput.value.trim(),
     details: detailsInput.value.trim(),
-    variantCount: count
+    variantCount: count,
+    typeset: true
   };
 
   const controller = new AbortController();
@@ -190,21 +263,26 @@ async function loadCards() {
   retryCatalogButton.hidden = true;
   formFields.disabled = !ready;
   generateButton.textContent = ready ? "СОЗДАТЬ" : "Создаём открытки…";
-  setStatus(ready ? "Загружаем готовые открытки…" : "Яндекс AI создаёт рисунки и надписи. Это может занять пару минут.");
+  setStatus(ready ? "Загружаем готовые открытки…" : "Создаём иллюстрации и подбираем поздравления. Это может занять пару минут.");
 
   try {
     const path = ready ? "/api/ready-card-variants" : "/api/generate-postcards";
     const { images } = await callApi(path, payload, controller.signal);
     if (!Array.isArray(images) || !images.length) throw new Error("Сервис пока не вернул открытки.");
 
-    const decoded = await Promise.allSettled(images.map(({ imageData }) => loadImage(imageData)));
+    const decoded = await Promise.allSettled(images.map(async ({ imageData, greeting }) => ({
+      image: await loadImage(imageData), greeting
+    })));
+    if (images.some(({ greeting }) => greeting)) {
+      await document.fonts?.load('400 100px "Marck Script"', "С днём рождения! 8 Марта").catch(() => {});
+    }
     if (controller.signal.aborted) throw new Error("Загрузка прервана.");
     const cards = decoded.filter(({ status }) => status === "fulfilled").map(({ value }) => value);
     if (!cards.length) throw new Error("Не удалось открыть изображения. Попробуйте ещё раз.");
 
     const createCard = ready ? createReadyCard : createGeneratedCard;
     resultsGrid.classList.toggle("ready-catalog", ready);
-    resultsGrid.append(...cards.map((image, index) => createCard(image, occasion, index)));
+    resultsGrid.append(...cards.map(({ image, greeting }, index) => createCard(image, occasion, index, greeting)));
     resultsTitle.textContent = ready ? "Готовые открытки" : "Ваши открытки";
     resultsSection.hidden = false;
     if (!ready && cards.length < count) {
