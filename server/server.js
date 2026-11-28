@@ -37,7 +37,7 @@ app.use(express.json({ limit: "20mb" }));
 
 const rateMap = new Map();
 let photoManifestCache = null;
-let appLinkCache = null;
+let botChatLinkCache = null;
 const PHOTO_MANIFEST_CACHE_MS = 10 * 60 * 1000;
 const READY_CARD_PAGE_SIZE = 6;
 function rateAllowed(key, maxRequests, windowMs) {
@@ -552,10 +552,10 @@ async function uploadPostcardToMax({ buffer, contentType, extension }) {
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
-async function sendPostcardToUser({ userId, token, caption, appUrl }) {
+async function sendPostcardToUser({ userId, token, caption, botChatUrl }) {
   const escapedCaption = (caption || "🎁 Открытка из «Поздравь»")
     .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  const text = `${escapedCaption}\n\n<a href="${appUrl}">Открыть «Поздравь»</a>`;
+  const text = `${escapedCaption}\n\n<a href="${botChatUrl}">Открыть чат с ботом «Поздравь»</a>`;
   const delays = [0, 700, 1500, 3000];
   let lastError = "Неизвестная ошибка MAX.";
   for (let attempt = 0; attempt < delays.length; attempt += 1) {
@@ -588,33 +588,33 @@ async function sendPostcardToUser({ userId, token, caption, appUrl }) {
   throw new Error(`MAX /messages: ${lastError}`);
 }
 
-function getAppLaunchLink() {
-  if (!appLinkCache || Date.now() >= appLinkCache.expiresAt) {
-    const previous = appLinkCache?.promise;
+function getBotChatLink() {
+  if (!botChatLinkCache || Date.now() >= botChatLinkCache.expiresAt) {
+    const previous = botChatLinkCache?.promise;
     const promise = maxFetch("https://platform-api2.max.ru/me", {
       headers: { Authorization: BOT_TOKEN, Accept: "application/json" },
       signal: AbortSignal.timeout(6000)
     }).then(({ response, data }) => {
       const username = data?.username;
       if (!response.ok || data?.is_bot !== true || typeof username !== "string" || !/^[a-z0-9_][a-z0-9_.-]{0,79}$/i.test(username)) return null;
-      return `https://max.ru/${username}?startapp`;
+      return `https://max.ru/${username}`;
     }).catch(() => null).then(url => url || previous || null);
-    appLinkCache = { promise, expiresAt: Date.now() + 60000 };
+    botChatLinkCache = { promise, expiresAt: Date.now() + 60000 };
   }
-  return appLinkCache.promise;
+  return botChatLinkCache.promise;
 }
 
 app.get("/api/app-link", async (req, res) => {
-  const url = await getAppLaunchLink();
-  if (!url) return res.status(503).json({ error: "Ссылка запуска в MAX пока недоступна." });
-  res.json({ url });
+  const botChatUrl = await getBotChatLink();
+  if (!botChatUrl) return res.status(503).json({ error: "Ссылка запуска в MAX пока недоступна." });
+  res.json({ url: `${botChatUrl}?startapp` });
 });
 
 app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14.11-share-recovery",
+    version: "4.14.12-bot-first",
     postcardPromptVersion: "integrated-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
@@ -780,20 +780,20 @@ app.post("/api/send-card", async (req, res) => {
       return res.status(429).json({ error: "Слишком много отправок. Попробуйте через несколько минут." });
     }
     const postcard = readPostcardAttachment(imageData);
-    const appUrl = await getAppLaunchLink();
-    if (!appUrl) return res.status(503).json({ error: "Не удалось получить ссылку запуска в MAX. Попробуйте ещё раз." });
+    const botChatUrl = await getBotChatLink();
+    if (!botChatUrl) return res.status(503).json({ error: "Не удалось получить ссылку на чат с ботом. Попробуйте ещё раз." });
     const token = await uploadPostcardToMax(postcard);
     const mid = await sendPostcardToUser({
       userId: auth.userId,
       token,
-      appUrl,
+      botChatUrl,
       caption: typeof caption === "string" ? caption.slice(0, 300) : "🎁 Открытка из «Поздравь»"
     });
     if (mid === null) {
       return res.status(409).json({
         code: "max_chat_required",
         error: "MAX не нашёл диалог с ботом. Откройте чат и нажмите «Начать».",
-        botChatUrl: appUrl.split("?")[0]
+        botChatUrl
       });
     }
     res.json({ ok: true, mid });
@@ -811,5 +811,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14.11 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.12 запущен на порту ${PORT}`);
 });
