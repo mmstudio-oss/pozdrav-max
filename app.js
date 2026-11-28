@@ -422,7 +422,7 @@ readyModalSend.addEventListener("click", () => {
   sendCard(imageData, readyModalSend, readyModalStatus, () => readyModal.open && readySelection === selected);
 });
 
-document.getElementById("developerContact").addEventListener("click", (event) => {
+document.getElementById("developerContact")?.addEventListener("click", (event) => {
   if (!getMaxInitData() || typeof window.WebApp?.openMaxLink !== "function") return;
   try {
     window.WebApp.openMaxLink(event.currentTarget.href);
