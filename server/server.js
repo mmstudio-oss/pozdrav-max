@@ -580,6 +580,7 @@ async function sendPostcardToUser({ userId, token, caption, appUrl }) {
       return String(mid);
     }
     const code = result.data?.code || "";
+    if (["error.not.found", "not.found", "chat.not.found"].includes(code) || result.response.status === 404) return null;
     const message = result.data?.message || result.data?.error || `HTTP ${result.response.status}`;
     lastError = `${code ? `${code}: ` : ""}${message}`;
     if (code !== "attachment.not.ready") break;
@@ -613,7 +614,7 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14.10-postcard-link",
+    version: "4.14.11-share-recovery",
     postcardPromptVersion: "integrated-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
@@ -788,6 +789,13 @@ app.post("/api/send-card", async (req, res) => {
       appUrl,
       caption: typeof caption === "string" ? caption.slice(0, 300) : "🎁 Открытка из «Поздравь»"
     });
+    if (mid === null) {
+      return res.status(409).json({
+        code: "max_chat_required",
+        error: "MAX не нашёл диалог с ботом. Откройте чат и нажмите «Начать».",
+        botChatUrl: appUrl.split("?")[0]
+      });
+    }
     res.json({ ok: true, mid });
   } catch (error) {
     console.error(error);
@@ -803,5 +811,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14.10 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.11 запущен на порту ${PORT}`);
 });

@@ -33,6 +33,7 @@ let activeRequest;
 let activeShare;
 let nextReadyCursor = null;
 let readySelection = null;
+let shareDraftDatabase;
 
 function setStatus(message, isError = false, element = statusMessage) {
   element.textContent = message;
@@ -42,6 +43,34 @@ function setStatus(message, isError = false, element = statusMessage) {
 function getMaxInitData() {
   const initData = window.WebApp?.initData;
   return typeof initData === "string" ? initData : "";
+}
+
+function shareDraftUser() {
+  try {
+    const user = JSON.parse(new URLSearchParams(getMaxInitData()).get("user"));
+    return user?.id == null ? "" : String(user.id);
+  } catch {
+    return "";
+  }
+}
+
+async function withShareDraft(userId, action) {
+  if (!userId || !window.indexedDB) return;
+  if (!shareDraftDatabase) {
+    shareDraftDatabase = new Promise((resolve, reject) => {
+      const request = indexedDB.open("pozdrav-share", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("drafts");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+  const database = await shareDraftDatabase;
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction("drafts", "readwrite");
+    const request = action(transaction.objectStore("drafts"), userId);
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = () => reject(transaction.error);
+  });
 }
 
 async function callApi(path, payload, signal) {
@@ -62,6 +91,8 @@ async function callApi(path, payload, signal) {
   if (!response.ok) {
     const error = new Error(data.error || "Сервис временно недоступен. Попробуйте ещё раз.");
     error.status = response.status;
+    error.code = data.code;
+    error.botChatUrl = data.botChatUrl;
     throw error;
   }
   return data;
@@ -161,8 +192,19 @@ function downloadCard(canvas, name, status) {
   setStatus("PNG готов к сохранению.", false, status);
 }
 
+function openMaxLink(event) {
+  if (!getMaxInitData() || typeof window.WebApp?.openMaxLink !== "function") return;
+  try {
+    window.WebApp.openMaxLink(event.currentTarget.href);
+    event.preventDefault();
+  } catch {
+    // Keep normal link navigation available if the bridge fails.
+  }
+}
+
 async function sendCard(imageData, button, status, isCurrent = () => button.isConnected) {
   const request = {};
+  const userId = shareDraftUser();
   activeShare = request;
   const canShare = () => activeShare === request && isCurrent();
   button.disabled = true;
@@ -180,12 +222,34 @@ async function sendCard(imageData, button, status, isCurrent = () => button.isCo
     if (!result.mid) throw new Error("Не удалось подготовить открытку к отправке.");
     setStatus("Выберите чат в MAX.", false, status);
     const share = await window.WebApp.shareMaxContent({ mid: result.mid, chatType: "DIALOG" });
+    if (share?.status === "shared") {
+      withShareDraft(userId, (store, key) => {
+        const saved = store.get(key);
+        saved.onsuccess = () => {
+          if (saved.result?.imageData === imageData) store.delete(key);
+        };
+        return saved;
+      }).catch(() => {});
+    }
     if (canShare()) {
       if (share?.status === "shared") setStatus("Открытка отправлена.", false, status);
       else if (share?.status === "cancelled") setStatus("", false, status);
     }
   } catch (error) {
-    if (canShare()) setStatus(error.message || "Не удалось отправить открытку.", true, status);
+    if (!canShare()) return;
+    setStatus(error.message || "Не удалось отправить открытку.", true, status);
+    if (error.code === "max_chat_required" && /^https:\/\/max\.ru\/[a-z0-9_][a-z0-9_.-]*$/i.test(error.botChatUrl)) {
+      const draft = { imageData, occasion: occasionInput.value };
+      await withShareDraft(userId, (store, key) => store.put(draft, key)).catch(() => {});
+      if (!canShare()) return;
+      const link = document.createElement("a");
+      link.href = error.botChatUrl;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = "Открыть чат с ботом";
+      link.addEventListener("click", openMaxLink);
+      status.append(" ", link, ". Затем вернитесь и повторите отправку.");
+    }
   } finally {
     if (isCurrent()) {
       if (activeShare !== request) setStatus("", false, status);
@@ -195,17 +259,17 @@ async function sendCard(imageData, button, status, isCurrent = () => button.isCo
   }
 }
 
-function createGeneratedCard(image, occasion, index) {
+function createGeneratedCard(image, occasion, index, savedImageData) {
   const card = document.importNode(variantTemplate.content.firstElementChild, true);
   const canvas = card.querySelector("canvas");
   const status = card.querySelector(".js-card-status");
   const download = card.querySelector(".js-download");
   const send = card.querySelector(".js-send");
   canvas.setAttribute("aria-label", `Открытка ${index + 1}`);
-  drawPostcard(canvas, image, true);
+  drawPostcard(canvas, image, !savedImageData);
 
   download.addEventListener("click", () => downloadCard(canvas, fileName(occasion, index), status));
-  send.addEventListener("click", () => sendCard(canvas.toDataURL("image/png"), send, status));
+  send.addEventListener("click", () => sendCard(savedImageData || canvas.toDataURL("image/png"), send, status));
   return card;
 }
 
@@ -422,18 +486,29 @@ readyModalSend.addEventListener("click", () => {
   sendCard(imageData, readyModalSend, readyModalStatus, () => readyModal.open && readySelection === selected);
 });
 
-document.getElementById("developerContact")?.addEventListener("click", (event) => {
-  if (!getMaxInitData() || typeof window.WebApp?.openMaxLink !== "function") return;
+async function restoreShareDraft() {
   try {
-    window.WebApp.openMaxLink(event.currentTarget.href);
-    event.preventDefault();
+    const draft = await withShareDraft(shareDraftUser(), (store, key) => store.get(key));
+    if (!draft) return;
+    const image = await loadImage(draft.imageData);
+    if (mode !== "create" || activeRequest || !resultsSection.hidden) return;
+    const isGif = draft.imageData.startsWith("data:image/gif;");
+    resultsGrid.classList.toggle("ready-catalog", isGif);
+    resultsGrid.append(isGif
+      ? createReadyCard(image, draft.imageData, draft.occasion, 0)
+      : createGeneratedCard(image, draft.occasion, 0, draft.imageData));
+    resultsTitle.textContent = "Открытка для отправки";
+    resultsSection.hidden = false;
   } catch {
-    // Keep normal link navigation available if the bridge fails.
+    // A browser can disable local storage. The current session still works.
   }
-});
+}
+
+document.getElementById("developerContact")?.addEventListener("click", openMaxLink);
 
 try {
   window.WebApp?.ready?.();
 } catch (error) {
   console.warn("MAX Bridge пока недоступен:", error);
 }
+restoreShareDraft();
