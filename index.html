@@ -6,10 +6,7 @@
   <meta name="theme-color" content="#6f4ef6" />
   <title>Поздравь</title>
   <script src="https://st.max.ru/js/max-web-app.js"></script>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Bad+Script&family=Caveat:wght@500;600;700&family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@400;500;600;700;800&family=Lobster&family=Marck+Script&family=Neucha&family=Pacifico&family=Pangolin&family=Prata&family=PT+Serif:wght@400;700&display=swap&subset=cyrillic" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=4.12" />
 </head>
 <body>
   <main class="app">
@@ -21,132 +18,102 @@
       </div>
     </header>
 
-    <section class="card">
-      <div class="section-title">
-        <span class="step">1</span>
-        <div>
-          <h2>Параметры открытки</h2>
-          <p>Выберите фон из базы или уникальную AI-генерацию</p>
-        </div>
+    <section class="card setup">
+      <div class="mode-switch" role="group" aria-label="Тип открытки">
+        <button id="createMode" class="mode-button" type="button" aria-pressed="true">
+          Создать открытку
+        </button>
+        <button id="readyMode" class="mode-button" type="button" aria-pressed="false">
+          Выбрать готовую
+        </button>
       </div>
 
-      <label for="occasion">Повод</label>
-      <select id="occasion">
-        <option value="birthday">🎂 День рождения</option>
-        <option value="anniversary">🎉 Юбилей</option>
-        <option value="wedding">💍 Свадьба</option>
-        <option value="relationship_anniversary">🥂 Годовщина</option>
-        <option value="mother">🌹 Для мамы</option>
-        <option value="father">👔 Для папы</option>
-        <option value="grandmother">🌷 Для бабушки</option>
-        <option value="grandfather">🎩 Для дедушки</option>
-        <option value="love_man">❤️ Любимому</option>
-        <option value="love_woman">💖 Любимой</option>
-        <option value="morning">☀️ Доброе утро</option>
-        <option value="night">🌙 Спокойной ночи</option>
-        <option value="thanks">🙏 Спасибо</option>
-        <option value="sorry">🤍 Прости</option>
-        <option value="get_well">🌿 Выздоравливай</option>
-        <option value="housewarming">🏡 С новосельем</option>
-        <option value="newborn">👶 С рождением ребёнка</option>
-        <option value="march8">🌷 8 Марта</option>
-        <option value="feb23">⭐ 23 Февраля</option>
-        <option value="newyear">🎄 Новый год</option>
-        <option value="christmas">✨ Рождество</option>
-        <option value="easter">🐣 Пасха</option>
-      </select>
-
-      <label for="visualStyle">Стиль</label>
-      <select id="visualStyle">
-        <option value="premium">✨ Premium</option>
-        <option value="soft">🌸 Soft</option>
-        <option value="modern">🖤 Modern</option>
-      </select>
-
-      <div class="grid-2">
-        <div>
-          <label for="sourceMode">Источник изображения</label>
-          <select id="sourceMode">
-            <option value="cloud">☁️ Фото из облачной базы</option>
-            <option value="ai">✨ Yandex AI</option>
-            <option value="ready">🖼️ Готовая открытка с текстом</option>
+      <form id="cardForm">
+        <fieldset id="formFields">
+          <label for="occasion">Повод</label>
+          <select id="occasion">
+            <option value="birthday">🎂 День рождения</option>
+            <option value="anniversary">🎉 Юбилей</option>
+            <option value="wedding">💍 Свадьба</option>
+            <option value="relationship_anniversary">🥂 Годовщина</option>
+            <option value="mother">🌹 Для мамы</option>
+            <option value="father">👔 Для папы</option>
+            <option value="grandmother">🌷 Для бабушки</option>
+            <option value="grandfather">🎩 Для дедушки</option>
+            <option value="love_man">❤️ Любимому</option>
+            <option value="love_woman">💖 Любимой</option>
+            <option value="morning">☀️ Доброе утро</option>
+            <option value="night">🌙 Спокойной ночи</option>
+            <option value="thanks">🙏 Спасибо</option>
+            <option value="sorry">🤍 Прости</option>
+            <option value="get_well">🌿 Выздоравливай</option>
+            <option value="housewarming">🏡 С новосельем</option>
+            <option value="newborn">👶 С рождением ребёнка</option>
+            <option value="march8">🌷 8 Марта</option>
+            <option value="feb23">⭐ 23 Февраля</option>
+            <option value="newyear">🎄 Новый год</option>
+            <option value="christmas">✨ Рождество</option>
+            <option value="easter">🐣 Пасха</option>
           </select>
-        </div>
-        <div id="variantCountField">
-          <label for="variantCount">Сколько вариантов</label>
-          <select id="variantCount">
-            <option value="2">2 варианта</option>
-            <option value="3">3 варианта</option>
-          </select>
-        </div>
-      </div>
 
-      <div id="aiQualityField" class="hidden">
-        <label for="aiQuality">Скорость AI</label>
-        <select id="aiQuality">
-          <option value="low" selected>⚡ Быстро</option>
-          <option value="medium">✨ Стандарт</option>
-          <option value="high">💎 Высокое качество</option>
-        </select>
-      </div>
+          <div id="creationFields">
+            <div class="grid-2">
+              <div>
+                <label for="name">Имя <span class="optional">· по желанию</span></label>
+                <input id="name" type="text" maxlength="30" placeholder="Например, Анна" autocomplete="off" />
+              </div>
+              <div>
+                <label for="variantCount">Количество</label>
+                <select id="variantCount">
+                  <option value="2">2 открытки</option>
+                  <option value="3">3 открытки</option>
+                </select>
+              </div>
+            </div>
 
-      <div id="personalFields">
-        <label for="name">Имя <span class="optional">(необязательно)</span></label>
-        <input id="name" type="text" maxlength="30" placeholder="Например: Александр" autocomplete="off" />
-
-        <label for="details">Пара слов о человеке <span class="optional">(необязательно)</span></label>
-        <textarea id="details" maxlength="140" placeholder="Например: любит море, путешествия и кофе"></textarea>
-      </div>
-
-      <button id="generateButton" class="button button-primary">СОЗДАТЬ</button>
-      <p id="statusMessage" class="status" aria-live="polite"></p>
+            <label for="details">Что добавить в рисунок <span class="optional">· по желанию</span></label>
+            <input id="details" type="text" maxlength="85" placeholder="Например, море и чайки" />
+            <button id="generateButton" class="button button-primary" type="submit">СОЗДАТЬ</button>
+          </div>
+        </fieldset>
+        <button id="retryCatalog" class="button button-secondary" type="button" hidden>Повторить загрузку</button>
+        <p id="statusMessage" class="status" role="status"></p>
+      </form>
     </section>
 
-    <section id="resultsSection" class="card hidden">
-      <div class="section-title">
-        <span class="step">2</span>
-        <div>
-          <h2 id="resultsTitle">Выбери лучший вариант</h2>
-          <p id="resultsHelp">Текст автоматически ищет свободное место на фотографии. Каждую открытку можно скачать или отправить в MAX.</p>
-        </div>
-      </div>
+    <section id="resultsSection" class="card" aria-labelledby="resultsTitle" hidden>
+      <h2 id="resultsTitle"></h2>
+      <p id="resultsStatus" class="status" role="status"></p>
       <div id="resultsGrid" class="results-grid"></div>
     </section>
 
     <template id="variantTemplate">
       <article class="variant-card">
-        <div class="variant-head">
-          <strong class="variant-title">Вариант 1</strong>
-          <span class="variant-source"></span>
-        </div>
         <div class="canvas-wrap">
-          <canvas width="1080" height="1350"></canvas>
+          <canvas width="1440" height="1800" role="img"></canvas>
         </div>
         <div class="variant-actions">
-          <button class="button button-secondary js-download">⬇️ Скачать</button>
-          <button class="button button-max js-send">📨 Отправить в MAX</button>
+          <button class="button button-secondary js-download" type="button">Скачать</button>
+          <button class="button button-max js-send" type="button">Отправить в MAX</button>
         </div>
+        <p class="status js-card-status" role="status"></p>
       </article>
     </template>
 
-    <div id="readyModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Просмотр открытки">
-      <div class="modal-backdrop js-ready-close"></div>
-      <div class="modal-panel">
-        <button type="button" class="modal-close js-ready-close" aria-label="Закрыть">×</button>
-        <div class="modal-canvas-wrap">
-          <canvas id="readyModalCanvas" width="1080" height="1350"></canvas>
-        </div>
-        <div class="modal-actions">
-          <button id="readyModalDownload" class="button button-secondary">⬇️ Скачать</button>
-          <button id="readyModalSend" class="button button-max">📨 Отправить в MAX</button>
-        </div>
+    <dialog id="readyModal" aria-label="Просмотр открытки">
+      <button id="readyModalClose" class="modal-close" type="button" aria-label="Закрыть" autofocus>×</button>
+      <div class="canvas-wrap">
+        <canvas id="readyModalCanvas" width="1440" height="1800" role="img" aria-label="Готовая открытка"></canvas>
       </div>
-    </div>
+      <div class="modal-actions">
+        <button id="readyModalDownload" class="button button-secondary" type="button">Скачать</button>
+        <button id="readyModalSend" class="button button-max" type="button">Отправить в MAX</button>
+      </div>
+      <p id="readyModalStatus" class="status" role="status"></p>
+    </dialog>
 
-    <footer>
-      Поздравь · v4.11
-    </footer>
+    <footer>Поздравь · v4.12</footer>
   </main>
-  <script src="app.js"></script>
+  <script src="app.js?v=4.12" defer></script>
 </body>
 </html>
