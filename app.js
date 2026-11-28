@@ -1,7 +1,6 @@
 const API_BASE_URL = "https://mmstudio-oss-pozdrav-max-5bd2.twc1.net";
 const CARD_WIDTH = 1440;
 const CARD_HEIGHT = 1800;
-const SIGNATURE_HEIGHT = 64;
 
 const createModeButton = document.getElementById("createMode");
 const readyModeButton = document.getElementById("readyMode");
@@ -69,25 +68,71 @@ function loadImage(source) {
   return image.decode().then(() => image);
 }
 
+function drawFullBleed(ctx, image, width, height) {
+  const sourceWidth = image.naturalWidth;
+  const sourceHeight = image.naturalHeight;
+  const horizontal = width / sourceWidth >= height / sourceHeight;
+  const sourceLength = horizontal ? sourceWidth : sourceHeight;
+  const targetLength = horizontal ? width : height;
+  const scale = horizontal ? height / sourceHeight : width / sourceWidth;
+  const extraPerEdge = (targetLength - sourceLength * scale) / 2;
+  if (extraPerEdge < 0.5) {
+    ctx.drawImage(image, 0, 0, width, height);
+    return;
+  }
+
+  const drawBand = (from, to, start, end) => {
+    if (horizontal) {
+      ctx.drawImage(image, from, 0, to - from, sourceHeight, start, 0, end - start, height);
+    } else {
+      ctx.drawImage(image, 0, from, sourceWidth, to - from, 0, start, width, end - start);
+    }
+  };
+
+  // Spread the extra space across both edges, tapering the stretch toward the centre.
+  const edgeLength = sourceLength * 0.20;
+  const bands = 24;
+  let from = 0;
+  let start = 0;
+  for (let band = 1; band <= bands; band += 1) {
+    const progress = band / bands;
+    const to = edgeLength * progress;
+    const end = Math.round(to * scale + extraPerEdge * progress * (2 - progress));
+    drawBand(from, to, start, end);
+    drawBand(sourceLength - to, sourceLength - from, targetLength - end, targetLength - start);
+    from = to;
+    start = end;
+  }
+  drawBand(edgeLength, sourceLength - edgeLength, start, targetLength - start);
+}
+
 function drawPostcard(canvas, image, generated) {
   const ctx = canvas.getContext("2d", { alpha: false });
-  const imageAreaHeight = canvas.height - (generated ? SIGNATURE_HEIGHT : 0);
+  const { width, height } = canvas;
   ctx.fillStyle = "#f7f4ef";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const scale = Math.min(canvas.width / image.naturalWidth, imageAreaHeight / image.naturalHeight);
-  const width = image.naturalWidth * scale;
-  const height = image.naturalHeight * scale;
-  ctx.drawImage(image, (canvas.width - width) / 2, (imageAreaHeight - height) / 2, width, height);
+  ctx.fillRect(0, 0, width, height);
 
-  if (generated) {
-    ctx.save();
-    ctx.font = "500 25px system-ui, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = "#514840";
-    ctx.fillText("создано в Поздравь", canvas.width / 2, imageAreaHeight + SIGNATURE_HEIGHT / 2);
-    ctx.restore();
+  if (!generated) {
+    const scale = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+    const imageWidth = image.naturalWidth * scale;
+    const imageHeight = image.naturalHeight * scale;
+    ctx.drawImage(image, (width - imageWidth) / 2, (height - imageHeight) / 2, imageWidth, imageHeight);
+    return;
   }
+
+  drawFullBleed(ctx, image, width, height);
+  ctx.save();
+  ctx.font = "500 23px system-ui, sans-serif";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "bottom";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.7)";
+  ctx.fillStyle = "#fff";
+  const signature = "создано в Поздравь";
+  ctx.strokeText(signature, width - 24, height - 18);
+  ctx.fillText(signature, width - 24, height - 18);
+  ctx.restore();
 }
 
 function fileName(occasion, index) {
