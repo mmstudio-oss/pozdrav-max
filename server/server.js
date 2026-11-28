@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import crypto from "node:crypto";
+import { buildPostcardPrompt } from "./postcards.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -199,9 +200,13 @@ function qualityTimeoutMs(quality) {
 
 async function generateOneImageWithYandex({ occasion, visualStyle, recipientName, details, variantIndex, quality = "low" }) {
   const prompt = buildPrompt({ occasion, visualStyle, recipientName, details, variantIndex });
-  const safeQuality = normalizeImageQuality(quality);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), qualityTimeoutMs(safeQuality));
+  const image = await requestYandexImage(prompt, normalizeImageQuality(quality));
+  return { ...image, promptPreview: prompt };
+}
+
+async function requestYandexImage(prompt, quality, cancelSignal) {
+  const timeout = AbortSignal.timeout(qualityTimeoutMs(quality));
+  const signal = cancelSignal ? AbortSignal.any([timeout, cancelSignal]) : timeout;
 
   try {
     const response = await fetch("https://ai.api.cloud.yandex.net/v1/images/generations", {
@@ -215,12 +220,12 @@ async function generateOneImageWithYandex({ occasion, visualStyle, recipientName
         model: `art://${YANDEX_FOLDER_ID}/aliceai-image-art-3.0`,
         prompt,
         size: "1024x1536",
-        quality: safeQuality,
+        quality,
         n: 1,
         response_format: "b64_json",
         output_format: "png"
       }),
-      signal: controller.signal
+      signal
     });
 
     const raw = await response.text();
@@ -245,17 +250,10 @@ async function generateOneImageWithYandex({ occasion, visualStyle, recipientName
       throw new Error("Yandex AI Studio не вернул изображение в формате b64_json.");
     }
 
-    return {
-      imageData: `data:image/png;base64,${b64}`,
-      promptPreview: prompt
-    };
+    return { imageData: `data:image/png;base64,${b64}` };
   } catch (error) {
-    if (error?.name === "AbortError") {
-      throw new Error(`Yandex AI не ответил вовремя (${safeQuality}). Попробуйте режим «Быстро» или повторите запрос.`);
-    }
+    if (timeout.aborted) throw new Error("Yandex AI не ответил вовремя. Попробуйте ещё раз.");
     throw error;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -295,7 +293,8 @@ async function loadPhotoManifest() {
   }
 
   const response = await fetch(manifestUrl, {
-    headers: { Accept: "application/json" }
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(10000)
   });
 
   const raw = await response.text();
@@ -392,7 +391,8 @@ function resolvePhotoUrl(entry, manifestUrl, allowedOrigin) {
 
 async function downloadCloudPhoto(url) {
   const response = await fetch(url, {
-    headers: { Accept: "image/*" }
+    headers: { Accept: "image/*" },
+    signal: AbortSignal.timeout(8000)
   });
 
   if (!response.ok) {
@@ -446,24 +446,28 @@ async function getReadyCardVariantsFromCloud({ occasion, visualStyle, variantCou
   const loaded = await loadPhotoManifest();
   const entries = getReadyManifestEntries(loaded.manifest, occasion, visualStyle);
 
-  if (!entries.length) {
-    throw new Error(`В базе пока нет готовых открыток для ${occasion}/${visualStyle}.`);
-  }
+  if (!entries.length) return [];
 
-  const targetCount = Math.min(Math.max(1, Number(variantCount || 12)), entries.length);
-  const candidates = shuffle(entries);
-  const images = [];
-
-  for (const entry of candidates) {
-    if (images.length >= targetCount) break;
-
+  const urls = new Map();
+  for (const entry of entries) {
     try {
       const url = resolvePhotoUrl(entry, loaded.manifestUrl, loaded.origin);
-      const imageData = await downloadCloudPhoto(url);
-      images.push({ imageData });
+      urls.set(url.href, url);
     } catch (error) {
-      console.warn("Пропускаем готовую открытку из облачной базы:", error.message);
+      console.warn("Пропускаем путь к готовой открытке:", error.message);
     }
+  }
+  const candidates = shuffle(urls.values());
+  const images = [];
+
+  for (let i = 0; i < candidates.length && images.length < variantCount;) {
+    const batch = candidates.slice(i, i + Math.min(6, variantCount - images.length));
+    const results = await Promise.allSettled(batch.map(downloadCloudPhoto));
+    for (const result of results) {
+      if (result.status === "fulfilled") images.push({ imageData: result.value });
+      else console.warn("Пропускаем готовую открытку из S3:", result.reason.message);
+    }
+    i += batch.length;
   }
 
   if (!images.length) {
@@ -545,7 +549,7 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.11-ready-catalog",
+    version: "4.12-full-ai-postcards",
     imageModel: "aliceai-image-art-3.0",
     cloudPhotoLibraryConfigured: Boolean(PHOTO_LIBRARY_MANIFEST_URL),
     readyCardLibrarySupported: true,
@@ -581,9 +585,9 @@ app.post("/api/photo-variants", async (req, res) => {
 
 app.post("/api/ready-card-variants", async (req, res) => {
   try {
-    const { initData, occasion = "birthday", visualStyle = "premium", variantCount = 12 } = req.body || {};
+    const { initData, occasion = "birthday", visualStyle, variantCount = 12 } = req.body || {};
     const auth = validateOrUseBrowserMode(initData);
-    const count = Math.min(18, Math.max(1, Number(variantCount || 12)));
+    const count = Math.min(18, Math.max(1, Math.floor(Number(variantCount)) || 12));
     const rateKey = `ready-cards:${auth.userId}`;
 
     if (!rateAllowed(rateKey, 60, 10 * 60 * 1000)) {
@@ -591,6 +595,7 @@ app.post("/api/ready-card-variants", async (req, res) => {
     }
 
     const images = await getReadyCardVariantsFromCloud({ occasion, visualStyle, variantCount: count });
+    if (!images.length) return res.status(404).json({ error: "Для этого повода пока нет готовых открыток." });
     res.json({ ok: true, provider: "timeweb-s3-ready", images });
   } catch (error) {
     console.error(error);
@@ -598,6 +603,43 @@ app.post("/api/ready-card-variants", async (req, res) => {
     const authError = /initData|подпись|auth_date|устарели|пользовател/i.test(message);
     res.status(authError ? 401 : 500).json({ error: message });
   }
+});
+
+app.post("/api/generate-postcards", async (req, res) => {
+  const { initData, occasion = "birthday", recipientName, details, variantCount } = req.body || {};
+  let auth;
+  try {
+    auth = validateOrUseBrowserMode(initData);
+  } catch (error) {
+    return res.status(401).json({ error: error.message });
+  }
+
+  if (!rateAllowed(`gen:${auth.userId}`, 3, 10 * 60 * 1000)) {
+    return res.status(429).json({ error: "Слишком много запросов. Попробуйте через несколько минут." });
+  }
+
+  const count = Number(variantCount) === 3 ? 3 : 2;
+  const greetingOrder = [0, ...shuffle([1, 2])];
+  const directionOrder = shuffle([0, 1, 2]);
+  const cancel = new AbortController();
+  res.once("close", () => cancel.abort());
+
+  const results = await Promise.allSettled(greetingOrder.slice(0, count).map((greetingIndex, index) => {
+    const prompt = buildPostcardPrompt({
+      occasion, recipientName, details, greetingIndex, directionIndex: directionOrder[index]
+    });
+    return requestYandexImage(prompt, "medium", cancel.signal);
+  }));
+  if (cancel.signal.aborted) return;
+
+  const images = results.filter((result) => result.status === "fulfilled").map((result) => result.value);
+  if (images.length < count) {
+    console.warn(`Yandex AI вернул ${images.length} из ${count} открыток.`);
+  }
+  if (!images.length) {
+    return res.status(502).json({ error: "Не удалось создать открытки. Попробуйте ещё раз или выберите готовую." });
+  }
+  res.json({ ok: true, images });
 });
 
 app.post("/api/generate-ai-cards", async (req, res) => {
@@ -660,5 +702,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.11 Ready Catalog запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.12 запущен на порту ${PORT}`);
 });
