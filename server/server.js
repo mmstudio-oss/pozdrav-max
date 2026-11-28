@@ -550,6 +550,7 @@ app.get("/health", (req, res) => {
     ok: true,
     service: "pozdrav-max-api",
     version: "4.12-full-ai-postcards",
+    postcardPromptVersion: "editorial-1",
     imageModel: "aliceai-image-art-3.0",
     cloudPhotoLibraryConfigured: Boolean(PHOTO_LIBRARY_MANIFEST_URL),
     readyCardLibrarySupported: true,
