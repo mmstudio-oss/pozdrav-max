@@ -189,7 +189,7 @@ async function loadCards() {
   const timeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, ready ? 45000 : 116000);
+  }, ready ? 45000 : 120000);
 
   clearResults();
   retryCatalogButton.hidden = true;

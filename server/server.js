@@ -1,7 +1,14 @@
 import express from "express";
 import cors from "cors";
 import crypto from "node:crypto";
-import { buildPostcardPrompt } from "./postcards.js";
+import {
+  buildPostcardPrompt,
+  fallbackPostcardCopy,
+  generatePostcardCopy,
+  getPostcardOccasion,
+  normalizeRecipientName,
+  POSTCARD_TEXT_MODEL
+} from "./postcards.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -549,9 +556,10 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.12-full-ai-postcards",
-    postcardPromptVersion: "photo-calligraphy-1",
+    version: "4.13-full-ai-postcards",
+    postcardPromptVersion: "occasion-designs-1",
     imageModel: "aliceai-image-art-3.0",
+    postcardTextModel: POSTCARD_TEXT_MODEL,
     cloudPhotoLibraryConfigured: Boolean(PHOTO_LIBRARY_MANIFEST_URL),
     readyCardLibrarySupported: true,
     multiVariant: true
@@ -620,15 +628,30 @@ app.post("/api/generate-postcards", async (req, res) => {
   }
 
   const count = Number(variantCount) === 3 ? 3 : 2;
-  const greetingOrder = [0, ...shuffle([1, 2])];
-  const directionOrder = shuffle([0, 1, 2].slice(0, count));
+  const { headline, variants } = getPostcardOccasion(occasion);
+  const selected = shuffle(variants).slice(0, count);
+  const name = normalizeRecipientName(recipientName);
   const cancel = new AbortController();
   res.once("close", () => cancel.abort());
 
-  const results = await Promise.allSettled(greetingOrder.slice(0, count).map((greetingIndex, index) => {
-    const prompt = buildPostcardPrompt({
-      occasion, recipientName, details, greetingIndex, directionIndex: directionOrder[index]
+  let copy;
+  try {
+    copy = await generatePostcardCopy({
+      apiKey: YANDEX_API_KEY,
+      folderId: YANDEX_FOLDER_ID,
+      headline,
+      name,
+      directions: selected.map(([direction]) => direction),
+      signal: cancel.signal
     });
+  } catch (error) {
+    if (cancel.signal.aborted) return;
+    console.warn(`Используем готовый текст для открыток: ${error.message}`);
+  }
+
+  const results = await Promise.allSettled(selected.map(([direction, fallbackWish], index) => {
+    const greeting = copy?.[index] || fallbackPostcardCopy(headline, fallbackWish, name);
+    const prompt = buildPostcardPrompt({ ...greeting, direction, details });
     return requestYandexImage(prompt, "medium", cancel.signal);
   }));
   if (cancel.signal.aborted) return;
@@ -703,5 +726,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.12 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.13 запущен на порту ${PORT}`);
 });
