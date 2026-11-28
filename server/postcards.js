@@ -200,6 +200,12 @@ const occasions = {
 };
 
 const MAX_PROMPT_LENGTH = 500;
+const MAX_DRAWING_DETAILS_LENGTH = 85;
+const defaultDrawingStyles = [
+  "журнальная фотосъёмка, мягкий свет",
+  "гуашь на фактурной бумаге",
+  "печатная графика, объёмное тиснение"
+];
 const regularWishLimits = { minWords: 7, maxWords: 14, maxLength: 98 };
 const singleWishLimits = { minWords: 4, maxWords: 8, maxLength: 58 };
 const russianWords = /[а-яё]+(?:-[а-яё]+)*/giu;
@@ -324,17 +330,22 @@ export async function generatePostcardWishes({ apiKey, folderId, headline, direc
   });
 }
 
-export function buildPostcardPrompt({ direction, headline, wish, details, single = false }) {
-  const prompt = single
+export function buildPostcardPrompt({ direction, headline, wish, details, single = false, variantIndex = 0 }) {
+  const hint = typeof details === "string"
+    ? details.normalize("NFC").replace(/[\p{Cc}\s]+/gu, " ").trim()
+      .slice(0, MAX_DRAWING_DETAILS_LENGTH).replace(/[\uD800-\uDBFF]$/, "")
+    : "";
+
+  if (hint) {
+    const subject = `Премиальная вертикальная открытка. Главный сюжет «${hint}». Соблюди все указания к рисунку.`;
+    const style = ` Стиль по умолчанию — ${defaultDrawingStyles[variantIndex] ?? defaultDrawingStyles[0]}.`;
+    const lettering = ` Дословно крупно «${headline}», ниже «${wish}». Контрастная кириллица, поля 12%. Только две надписи.`;
+    return subject.length + style.length + lettering.length <= MAX_PROMPT_LENGTH
+      ? subject + style + lettering
+      : subject + lettering;
+  }
+
+  return single
     ? `Премиальная вертикальная открытка во весь кадр. ${direction} Дословно «${headline}», ниже «${wish}». Крупный каллиграфический заголовок, пожелание простым шрифтом. Контрастная кириллица, поля 12%. Без рамок, лишних слов и логотипов.`
     : `Премиальная арт-открытка во весь кадр. Сочный цвет, объёмный свет. ${direction}. Напиши дословно: «${headline}», ниже «${wish}». Крупная чёткая кириллица, каллиграфия, поля 12%. Только заданные надписи, без логотипов.`;
-
-  if (typeof details !== "string") return prompt;
-  const hint = details.replace(/[^\p{L}\p{M}\p{N},.()'’\s\-]/gu, " ").replace(/\s+/gu, " ").trim().replace(/[.,]+$/u, "");
-  const prefix = " В сюжет впиши ";
-  const limit = Math.min(85, MAX_PROMPT_LENGTH - prompt.length - prefix.length - 1);
-  if (!hint || limit <= 0) return prompt;
-  const excerpt = hint.slice(0, limit + 1);
-  const motif = hint.length <= limit ? hint : excerpt.slice(0, excerpt.lastIndexOf(" ") + 1).trimEnd();
-  return motif ? `${prompt}${prefix}${motif}.` : prompt;
 }

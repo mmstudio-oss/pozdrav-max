@@ -556,7 +556,7 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14.3-full-ai-postcards",
+    version: "4.14.4-full-ai-postcards",
     postcardPromptVersion: "integrated-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
@@ -657,7 +657,7 @@ app.post("/api/generate-postcards", async (req, res) => {
 
   const results = await Promise.allSettled(selected.map(([direction, fallbackWish], index) => {
     const greeting = personalizePostcard(headline, wishes?.[index] || fallbackWish, name);
-    const prompt = buildPostcardPrompt({ ...greeting, direction, details, single });
+    const prompt = buildPostcardPrompt({ ...greeting, direction, details, single, variantIndex: index });
     return requestYandexImage(prompt, "medium", cancel.signal);
   }));
   if (cancel.signal.aborted) return;
@@ -732,5 +732,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14.3 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.4 запущен на порту ${PORT}`);
 });
