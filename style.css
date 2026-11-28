@@ -143,6 +143,12 @@ form .button { min-height: 51px; margin-top: 16px; }
 .variant-card { min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 16px; }
 .canvas-wrap { width: 100%; overflow: hidden; border-radius: 11px; background: var(--soft); }
 canvas { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; }
+.ready-gif:not([hidden]) {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  object-fit: contain;
+}
 .variant-actions { display: grid; gap: 6px; margin-top: 9px; }
 
 .ready-catalog { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }

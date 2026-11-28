@@ -23,6 +23,7 @@ const readyPageStatus = document.getElementById("readyPageStatus");
 const variantTemplate = document.getElementById("variantTemplate");
 const readyModal = document.getElementById("readyModal");
 const readyModalCanvas = document.getElementById("readyModalCanvas");
+const readyModalImage = document.getElementById("readyModalImage");
 const readyModalDownload = document.getElementById("readyModalDownload");
 const readyModalSend = document.getElementById("readyModalSend");
 const readyModalStatus = document.getElementById("readyModalStatus");
@@ -69,6 +70,11 @@ function loadImage(source) {
   const image = new Image();
   image.src = source;
   return image.decode().then(() => image);
+}
+
+function readyImageSource(source) {
+  // S3 objects may have an incorrect image type even though the bytes are a GIF.
+  return source.replace(/^data:image\/(?!gif;)[^;,]+(?=;base64,R0lGOD[dl]h)/i, "data:image/gif");
 }
 
 function drawFullBleed(ctx, image, width, height) {
@@ -138,15 +144,19 @@ function drawPostcard(canvas, image, generated) {
   ctx.restore();
 }
 
-function fileName(occasion, index) {
-  return `pozdrav-${occasion}-${index + 1}.png`;
+function fileName(occasion, index, extension = "png") {
+  return `pozdrav-${occasion}-${index + 1}.${extension}`;
+}
+
+function downloadImage(source, name) {
+  const link = document.createElement("a");
+  link.download = name;
+  link.href = source;
+  link.click();
 }
 
 function downloadCard(canvas, name, status) {
-  const link = document.createElement("a");
-  link.download = name;
-  link.href = canvas.toDataURL("image/png");
-  link.click();
+  downloadImage(canvas.toDataURL("image/png"), name);
   setStatus("PNG готов к сохранению.", false, status);
 }
 
@@ -192,20 +202,32 @@ function createReadyCard(image, imageData, occasion, index) {
   button.className = "ready-catalog-thumb";
   button.setAttribute("aria-label", `Открыть готовую открытку ${index + 1}`);
 
-  const canvas = document.createElement("canvas");
-  canvas.width = CARD_WIDTH / 4;
-  canvas.height = CARD_HEIGHT / 4;
-  canvas.setAttribute("aria-hidden", "true");
-  drawPostcard(canvas, image, false);
-  button.append(canvas);
+  const isGif = /^data:image\/gif[;,]/i.test(imageData);
+  if (isGif) {
+    image.alt = "";
+    image.className = "ready-gif";
+    button.append(image);
+  } else {
+    const canvas = document.createElement("canvas");
+    canvas.width = CARD_WIDTH / 4;
+    canvas.height = CARD_HEIGHT / 4;
+    canvas.setAttribute("aria-hidden", "true");
+    drawPostcard(canvas, image, false);
+    button.append(canvas);
+  }
 
   button.addEventListener("click", async () => {
     button.disabled = true;
     try {
-      const fullSizeImage = await loadImage(imageData);
+      const fullSizeImage = isGif ? null : await loadImage(imageData);
       if (!button.isConnected || readyModal.open) return;
-      drawPostcard(readyModalCanvas, fullSizeImage, false);
-      readyFileName = fileName(occasion, index);
+      if (isGif) readyModalImage.src = imageData;
+      else drawPostcard(readyModalCanvas, fullSizeImage, false);
+      readyModalImage.hidden = !isGif;
+      readyModalCanvas.hidden = isGif;
+      readyFileName = fileName(occasion, index, isGif ? "gif" : "png");
+      readyModalDownload.textContent = isGif ? "Скачать GIF" : "Скачать";
+      readyModalSend.textContent = isGif ? "Отправить кадр в MAX" : "Отправить в MAX";
       setStatus("", false, readyModalStatus);
       readyModal.showModal();
     } catch {
@@ -267,10 +289,10 @@ async function loadCards({ more = false } = {}) {
     const { images, nextCursor } = await callApi(path, payload, controller.signal);
     if (!Array.isArray(images) || (!images.length && !more)) throw new Error("Сервис пока не вернул открытки.");
 
-    const decoded = await Promise.allSettled(images.map(async ({ imageData }) => ({
-      image: await loadImage(imageData),
-      imageData
-    })));
+    const decoded = await Promise.allSettled(images.map(async ({ imageData }) => {
+      const source = ready ? readyImageSource(imageData) : imageData;
+      return { image: await loadImage(source), imageData: source };
+    }));
     if (controller.signal.aborted) throw new Error("Загрузка прервана.");
     const cards = decoded.filter(({ status }) => status === "fulfilled").map(({ value }) => value);
     if (!cards.length && !more) throw new Error("Не удалось открыть изображения. Попробуйте ещё раз.");
@@ -361,8 +383,21 @@ readyModal.addEventListener("click", (event) => {
         event.clientY < box.top || event.clientY > box.bottom) readyModal.close();
   }
 });
-readyModalDownload.addEventListener("click", () => downloadCard(readyModalCanvas, readyFileName, readyModalStatus));
-readyModalSend.addEventListener("click", () => sendCard(readyModalCanvas, readyModalSend, readyModalStatus));
+readyModal.addEventListener("close", () => {
+  if (!readyModal.open) readyModalImage.removeAttribute("src");
+});
+readyModalDownload.addEventListener("click", () => {
+  if (readyModalImage.hidden) {
+    downloadCard(readyModalCanvas, readyFileName, readyModalStatus);
+  } else {
+    downloadImage(readyModalImage.src, readyFileName);
+    setStatus("GIF готов к сохранению.", false, readyModalStatus);
+  }
+});
+readyModalSend.addEventListener("click", () => {
+  if (!readyModalImage.hidden) drawPostcard(readyModalCanvas, readyModalImage, false);
+  sendCard(readyModalCanvas, readyModalSend, readyModalStatus);
+});
 
 try {
   window.WebApp?.ready?.();
