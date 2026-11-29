@@ -20,6 +20,9 @@ const YANDEX_FOLDER_ID = process.env.YANDEX_FOLDER_ID || "";
 const PHOTO_LIBRARY_MANIFEST_URL = process.env.PHOTO_LIBRARY_MANIFEST_URL || "";
 const ALLOW_BROWSER_AI_GENERATION = String(process.env.ALLOW_BROWSER_PREVIEW || process.env.ALLOW_BROWSER_AI_GENERATION || "false").toLowerCase() === "true";
 const INIT_DATA_MAX_AGE_SECONDS = Number(process.env.INIT_DATA_MAX_AGE_SECONDS || 86400);
+const MAX_WELCOME_PATH = "/api/max/welcome";
+const MAX_WELCOME_URL = `https://mmstudio-oss-pozdrav-max-5bd2.twc1.net${MAX_WELCOME_PATH}`;
+const MAX_WELCOME_SECRET = crypto.createHmac("sha256", BOT_TOKEN).update(MAX_WELCOME_PATH).digest("hex");
 
 if (!FRONTEND_ORIGIN) { console.error("ОШИБКА: не задан FRONTEND_ORIGIN"); process.exit(1); }
 if (!YANDEX_API_KEY) { console.error("ОШИБКА: не задан YANDEX_API_KEY"); process.exit(1); }
@@ -39,6 +42,8 @@ app.use(express.json({ limit: "20mb" }));
 const rateMap = new Map();
 let photoManifestCache = null;
 let botChatLinkCache = null;
+let botWelcomeWebhookActive = false;
+const welcomeDeliveries = new Map();
 const PHOTO_MANIFEST_CACHE_MS = 10 * 60 * 1000;
 const READY_CARD_PAGE_SIZE = 6;
 function rateAllowed(key, maxRequests, windowMs) {
@@ -603,6 +608,96 @@ function getBotChatLink() {
   return botChatLinkCache.promise;
 }
 
+async function registerBotWelcome() {
+  const botChatUrl = await getBotChatLink();
+  if (!botChatUrl) throw new Error("Не удалось получить ссылку на бота.");
+  if (botChatUrl !== "https://max.ru/id744409967543_2_bot") return;
+  const url = "https://platform-api2.max.ru/subscriptions";
+  const headers = { Authorization: BOT_TOKEN, Accept: "application/json" };
+  const current = await maxFetch(url, { headers, signal: AbortSignal.timeout(6000) });
+  const subscriptions = current.data?.subscriptions;
+  if (!current.response.ok || !Array.isArray(subscriptions)) throw new Error(`MAX GET /subscriptions: HTTP ${current.response.status}`);
+
+  const existing = subscriptions.find(subscription => subscription.url === MAX_WELCOME_URL);
+  if (subscriptions.some(subscription => subscription.url !== MAX_WELCOME_URL &&
+    (subscription.update_types == null || subscription.update_types.includes("bot_started")))) {
+    console.warn("MAX уже направляет события bot_started на другой вебхук.");
+    return;
+  }
+  const updateTypes = existing && existing.update_types == null
+    ? undefined
+    : [...new Set([...(existing?.update_types || []), "bot_started"])];
+  const registered = await maxFetch(url, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ url: MAX_WELCOME_URL, update_types: updateTypes, secret: MAX_WELCOME_SECRET }),
+    signal: AbortSignal.timeout(6000)
+  });
+  if (!registered.response.ok || registered.data?.success !== true) {
+    throw new Error(`MAX POST /subscriptions: ${registered.data?.code || `HTTP ${registered.response.status}`}`);
+  }
+  botWelcomeWebhookActive = true;
+}
+
+async function startBotWelcome() {
+  for (const delay of [0, 5000, 15000, 45000]) {
+    if (delay) await sleep(delay);
+    try {
+      await registerBotWelcome();
+      return;
+    } catch (error) {
+      console.error("Не удалось подключить приветствие MAX:", error.message);
+    }
+  }
+}
+
+async function sendBotWelcome(userId) {
+  const botChatUrl = await getBotChatLink();
+  if (!botChatUrl) throw new Error("Не удалось получить ссылку на бота.");
+  const result = await maxFetch(`https://platform-api2.max.ru/messages?user_id=${userId}`, {
+    method: "POST",
+    headers: { Authorization: BOT_TOKEN, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text: "Привет! В «Поздравь» можно создать открытку или выбрать готовую. Чтобы начать, нажмите «Старт» ниже или откройте приложение через меню бота.",
+      attachments: [{ type: "inline_keyboard", payload: { buttons: [[
+        { type: "open_app", text: "Старт", web_app: botChatUrl }
+      ]] } }]
+    }),
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!result.response.ok || result.data?.success === false) {
+    throw new Error(`MAX POST /messages (приветствие): ${result.data?.code || `HTTP ${result.response.status}`}`);
+  }
+}
+
+app.post(MAX_WELCOME_PATH, async (req, res) => {
+  if (!safeEqualHex(req.get("X-Max-Bot-Api-Secret"), MAX_WELCOME_SECRET)) return res.sendStatus(403);
+  const { update_type: type, timestamp, user } = req.body || {};
+  const userId = user?.user_id;
+  if (type !== "bot_started" || !Number.isSafeInteger(userId) || userId <= 0 || user.is_bot || !Number.isSafeInteger(timestamp)) {
+    return res.sendStatus(200);
+  }
+
+  // MAX can deliver the same start event more than once.
+  const key = `${userId}:${timestamp}`;
+  let delivery = welcomeDeliveries.get(key);
+  if (!delivery) {
+    delivery = sendBotWelcome(userId);
+    welcomeDeliveries.set(key, delivery);
+    delivery.then(
+      () => setTimeout(() => welcomeDeliveries.delete(key), 8 * 60 * 60 * 1000).unref(),
+      () => welcomeDeliveries.delete(key)
+    );
+  }
+  try {
+    await delivery;
+    res.sendStatus(200);
+  } catch (error) {
+    console.error(error.message);
+    res.sendStatus(502);
+  }
+});
+
 app.get("/api/app-link", async (req, res) => {
   const botChatUrl = await getBotChatLink();
   if (!botChatUrl) return res.status(503).json({ error: "Ссылка запуска в MAX пока недоступна." });
@@ -613,12 +708,13 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14.17",
+    version: "4.14.18",
     postcardPromptVersion: "typeset-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
     cloudPhotoLibraryConfigured: Boolean(PHOTO_LIBRARY_MANIFEST_URL),
     readyCardLibrarySupported: true,
+    botWelcomeWebhookActive,
     multiVariant: true
   });
 });
@@ -809,5 +905,6 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14.17 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.18 запущен на порту ${PORT}`);
+  if (FRONTEND_ORIGIN === "https://mmstudio-oss.github.io") void startBotWelcome();
 });
