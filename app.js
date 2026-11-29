@@ -354,10 +354,7 @@ async function sendCard(getImageData, button, status, { occasion, shareKey = but
     setStatus("Готовим открытку к отправке…", false, status);
     const label = button.textContent;
     draft = { imageData: getImageData(), occasion };
-    const result = await callApi("/api/send-card", {
-      imageData: draft.imageData,
-      caption: "🎁 Открытка из «Поздравь»"
-    });
+    const result = await callApi("/api/send-card", { imageData: draft.imageData });
     if (typeof result.mid !== "string" || !result.mid) throw new Error("Не удалось подготовить открытку к отправке.");
     draft.mid = result.mid;
     await withShareDraft(userId, (store, key) => store.put(draft, key)).catch(() => {});

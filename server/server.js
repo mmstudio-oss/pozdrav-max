@@ -553,10 +553,8 @@ async function uploadPostcardToMax({ buffer, contentType, extension }) {
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
-async function sendPostcardToUser({ userId, token, caption, botChatUrl }) {
-  const escapedCaption = (caption || "🎁 Открытка из «Поздравь»")
-    .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  const text = `${escapedCaption}\n\n<a href="${botChatUrl}">Открыть чат с ботом «Поздравь»</a>`;
+async function sendPostcardToUser({ userId, token, botChatUrl }) {
+  const text = `<a href="${botChatUrl}">Бот «Поздравь»</a>`;
   const delays = [0, 700, 1500, 3000];
   let lastError = "Неизвестная ошибка MAX.";
   for (let attempt = 0; attempt < delays.length; attempt += 1) {
@@ -615,7 +613,7 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14.13-russian-lettering",
+    version: "4.14.17",
     postcardPromptVersion: "typeset-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
@@ -778,7 +776,7 @@ app.post("/api/generate-ai-cards", async (req, res) => {
 
 app.post("/api/send-card", async (req, res) => {
   try {
-    const { initData, imageData, caption } = req.body || {};
+    const { initData, imageData } = req.body || {};
     const auth = validateMaxInitData(initData);
     const rateKey = `send:${auth.userId}`;
     if (!rateAllowed(rateKey, 10, 10 * 60 * 1000)) {
@@ -788,12 +786,7 @@ app.post("/api/send-card", async (req, res) => {
     const botChatUrl = await getBotChatLink();
     if (!botChatUrl) return res.status(503).json({ error: "Не удалось получить ссылку на чат с ботом. Попробуйте ещё раз." });
     const token = await uploadPostcardToMax(postcard);
-    const mid = await sendPostcardToUser({
-      userId: auth.userId,
-      token,
-      botChatUrl,
-      caption: typeof caption === "string" ? caption.slice(0, 300) : "🎁 Открытка из «Поздравь»"
-    });
+    const mid = await sendPostcardToUser({ userId: auth.userId, token, botChatUrl });
     if (mid === null) {
       return res.status(409).json({
         code: "max_chat_required",
@@ -816,5 +809,5 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14.13 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.17 запущен на порту ${PORT}`);
 });
