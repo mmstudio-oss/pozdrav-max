@@ -46,16 +46,39 @@ let botWelcomeWebhookActive = false;
 const welcomeDeliveries = new Map();
 const PHOTO_MANIFEST_CACHE_MS = 10 * 60 * 1000;
 const READY_CARD_PAGE_SIZE = 6;
+const GENERATION_LIMIT = 5;
+const GENERATION_WINDOW_MS = 60 * 60 * 1000;
 function rateAllowed(key, maxRequests, windowMs) {
   const now = Date.now();
   const current = rateMap.get(key);
-  if (!current || now - current.startedAt > windowMs) {
+  if (!current || now - current.startedAt >= windowMs) {
     rateMap.set(key, { startedAt: now, count: 1 });
     return true;
   }
   if (current.count >= maxRequests) return false;
   current.count += 1;
   return true;
+}
+
+function useGenerationSlot(res, userId) {
+  const key = `gen:${userId}`;
+  const allowed = rateAllowed(key, GENERATION_LIMIT, GENERATION_WINDOW_MS);
+  const counter = rateMap.get(key);
+  if (allowed) {
+    if (counter.count < GENERATION_LIMIT) return { allowed };
+    // The full cooldown starts when the last generation is used.
+    counter.startedAt = Date.now();
+    return { allowed, notice: "Лимит генераций исчерпан. Новые генерации будут доступны через 1 час." };
+  }
+
+  const retryAfter = Math.max(1, Math.ceil((counter.startedAt + GENERATION_WINDOW_MS - Date.now()) / 1000));
+  const minutes = Math.ceil(retryAfter / 60);
+  const wait = minutes >= 60 ? "1 час." : `${minutes} мин.`;
+  res.set("Retry-After", String(retryAfter)).status(429).json({
+    code: "generation_limit_reached",
+    error: `Лимит генераций исчерпан. Попробуйте через ${wait}`
+  });
+  return { allowed };
 }
 
 function safeEqualHex(a, b) {
@@ -708,7 +731,7 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14.18",
+    version: "4.14.19",
     postcardPromptVersion: "typeset-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
@@ -792,9 +815,8 @@ app.post("/api/generate-postcards", async (req, res) => {
     return res.status(400).json({ error: "Напишите имя русскими буквами или оставьте поле пустым." });
   }
 
-  if (!rateAllowed(`gen:${auth.userId}`, 3, 10 * 60 * 1000)) {
-    return res.status(429).json({ error: "Слишком много запросов. Попробуйте через несколько минут." });
-  }
+  const slot = useGenerationSlot(res, auth.userId);
+  if (!slot.allowed) return;
 
   const requestedCount = Number(variantCount);
   const count = requestedCount === 1 || requestedCount === 3 ? requestedCount : 2;
@@ -835,20 +857,25 @@ app.post("/api/generate-postcards", async (req, res) => {
     console.warn(`Yandex AI вернул ${images.length} из ${count} открыток.`);
   }
   if (!images.length) {
-    return res.status(502).json({ error: "Не удалось создать открытки. Попробуйте ещё раз или выберите готовую." });
+    return res.status(502).json({
+      error: slot.notice
+        ? "Не удалось создать открытки. Можно выбрать готовую открытку."
+        : "Не удалось создать открытки. Попробуйте ещё раз или выберите готовую.",
+      generationLimitMessage: slot.notice
+    });
   }
-  res.json({ ok: true, images });
+  res.json({ ok: true, images, generationLimitMessage: slot.notice });
 });
 
 app.post("/api/generate-ai-cards", async (req, res) => {
+  let generationLimitMessage;
   try {
     const { initData, occasion = "birthday", visualStyle = "premium", recipientName = "", details = "", variantCount = 2, quality = "low" } = req.body || {};
     const auth = validateOrUseBrowserMode(initData);
     const count = Math.min(3, Math.max(2, Number(variantCount || 2)));
-    const rateKey = `gen:${auth.userId}`;
-    if (!rateAllowed(rateKey, 3, 10 * 60 * 1000)) {
-      return res.status(429).json({ error: "Слишком много AI-генераций. Попробуйте через несколько минут." });
-    }
+    const slot = useGenerationSlot(res, auth.userId);
+    if (!slot.allowed) return;
+    generationLimitMessage = slot.notice;
     const images = await Promise.all(
       Array.from({ length: count }, (_, i) =>
         generateOneImageWithYandex({
@@ -861,12 +888,12 @@ app.post("/api/generate-ai-cards", async (req, res) => {
         })
       )
     );
-    res.json({ ok: true, images });
+    res.json({ ok: true, images, generationLimitMessage });
   } catch (error) {
     console.error(error);
     const message = error instanceof Error ? error.message : "Внутренняя ошибка сервера.";
     const authError = /initData|подпись|auth_date|устарели|пользовател/i.test(message);
-    res.status(authError ? 401 : 500).json({ error: message });
+    res.status(authError ? 401 : 500).json({ error: message, generationLimitMessage });
   }
 });
 
@@ -905,6 +932,6 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14.18 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.19 запущен на порту ${PORT}`);
   if (FRONTEND_ORIGIN === "https://mmstudio-oss.github.io") void startBotWelcome();
 });

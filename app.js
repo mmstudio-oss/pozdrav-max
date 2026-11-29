@@ -99,6 +99,7 @@ async function callApi(path, payload, signal) {
     error.status = response.status;
     error.code = data.code;
     error.botChatUrl = data.botChatUrl;
+    error.generationLimitMessage = data.generationLimitMessage;
     throw error;
   }
   return data;
@@ -496,7 +497,7 @@ async function loadCards({ more = false } = {}) {
     moreReadyButton.textContent = "Загружаем…";
     setStatus("", false, readyPageStatus);
   } else {
-    clearResults();
+    if (ready) clearResults();
     retryCatalogButton.hidden = true;
     resumeShareButton.hidden = true;
     formFields.disabled = !ready;
@@ -504,9 +505,12 @@ async function loadCards({ more = false } = {}) {
     setStatus(ready ? "Загружаем открытки ко Дню матери…" : "Создаём иллюстрации и поздравления. Это может занять пару минут.");
   }
 
+  let generationLimitMessage;
   try {
     const path = ready ? "/api/ready-card-variants" : "/api/generate-postcards";
-    const { images, nextCursor } = await callApi(path, payload, controller.signal);
+    const data = await callApi(path, payload, controller.signal);
+    const { images, nextCursor } = data;
+    generationLimitMessage = data.generationLimitMessage;
     if (!Array.isArray(images) || (!images.length && !more)) throw new Error("Сервис пока не вернул открытки.");
 
     const decoded = await Promise.allSettled(images.map(async ({ imageData, greeting }) => {
@@ -524,6 +528,7 @@ async function loadCards({ more = false } = {}) {
     const cards = decoded.filter(({ status }) => status === "fulfilled").map(({ value }) => value);
     if (!cards.length && !more) throw new Error("Не удалось открыть изображения. Попробуйте ещё раз.");
 
+    if (!ready) clearResults();
     const startIndex = resultsGrid.childElementCount;
     const elements = cards.map(({ image, imageData, greeting }, index) => ready
       ? createReadyCard(image, imageData, occasion, startIndex + index)
@@ -541,10 +546,11 @@ async function loadCards({ more = false } = {}) {
       }
       if (focusNext) elements[0]?.focus();
     }
-    if (!ready && cards.length < count) {
-      setStatus(`Удалось создать ${cards.length} из ${count} открыток.`, false, resultsStatus);
+    if (!ready) {
+      const partial = cards.length < count ? `Удалось создать ${cards.length} из ${count} открыток.` : "";
+      setStatus([partial, generationLimitMessage].filter(Boolean).join(" "), false, resultsStatus);
+      resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
     }
-    if (!ready) resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
     setStatus("");
   } catch (error) {
     if (activeRequest !== controller) return;
@@ -559,7 +565,8 @@ async function loadCards({ more = false } = {}) {
       setStatus("Для этого повода пока нет готовых открыток.");
     } else {
       retryCatalogButton.hidden = !ready;
-      setStatus(message, true);
+      const notice = generationLimitMessage || error.generationLimitMessage;
+      setStatus([message, notice].filter(Boolean).join(" "), true);
     }
   } finally {
     clearTimeout(timeout);
