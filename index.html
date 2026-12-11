@@ -26,7 +26,7 @@
         <button id="readyMode" class="mode-button" type="button" aria-pressed="false">
           Выбрать готовую
         </button>
-        <button id="photoMode" class="mode-button mode-button-photo" type="button" aria-pressed="false" aria-controls="photoStudio">
+        <button id="photoMode" class="mode-button mode-button-photo" type="button" aria-pressed="false" aria-controls="photoStudio" hidden>
           🎄 Новогоднее фото
         </button>
       </div>
@@ -87,8 +87,9 @@
 
       <div id="photoStudio" class="photo-studio" hidden>
         <h2>Новогодняя фотостудия</h2>
-        <p class="photo-intro">Загрузите портрет и выберите образ. Готовое фото можно сохранить или отправить друзьям.</p>
-        <form id="photoForm">
+        <p id="photoAvailability" class="photo-intro" role="status">Проверяем доступность фотостудии…</p>
+        <p id="photoIntro" class="photo-intro" hidden>Загрузите портрет и выберите образ. Готовое фото можно сохранить или отправить друзьям.</p>
+        <form id="photoForm" hidden>
           <fieldset id="photoFields">
             <label for="portraitFile">Ваше фото</label>
             <div class="portrait-picker">

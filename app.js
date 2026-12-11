@@ -8,6 +8,9 @@ const createModeButton = document.getElementById("createMode");
 const readyModeButton = document.getElementById("readyMode");
 const photoModeButton = document.getElementById("photoMode");
 const photoStudio = document.getElementById("photoStudio");
+const photoAvailability = document.getElementById("photoAvailability");
+const photoIntro = document.getElementById("photoIntro");
+const photoForm = document.getElementById("photoForm");
 const form = document.getElementById("cardForm");
 const formFields = document.getElementById("formFields");
 const occasionInput = document.getElementById("occasion");
@@ -42,6 +45,8 @@ let shareDraftDatabase;
 const preparedShares = new WeakMap();
 let launchUserId = shareDraftUser();
 let lastVersionCheck = 0;
+let lastPhotoAvailabilityCheck = 0;
+let photoAvailable = false;
 const newYearPhoto = setupNewYearPhoto({ callApi, downloadImage, getMaxInitData, loadImage, sendCard, setStatus, botChatUrl: BOT_CHAT_URL });
 
 function setStatus(message, isError = false, element = statusMessage) {
@@ -621,6 +626,28 @@ function launchMode() {
   return ["nyphoto", "nyphoto_share"].includes(start) ? "photo" : "create";
 }
 
+async function checkPhotoAvailability() {
+  const now = Date.now();
+  if (document.hidden || now - lastPhotoAvailabilityCheck < 30000) return;
+  lastPhotoAvailabilityCheck = now;
+  try {
+    const response = await fetch(`${API_BASE_URL}/health`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(6000)
+    });
+    if (!response.ok) throw new Error("Health check failed");
+    const health = await response.json();
+    photoAvailable = health.newYearPhotoConfigured === true;
+  } catch {
+    // Keep an already available studio usable after a temporary network error.
+  }
+  photoAvailability.hidden = photoAvailable;
+  photoAvailability.textContent = "Фотостудия пока недоступна. Попробуйте зайти позже.";
+  photoModeButton.hidden = !photoAvailable;
+  photoIntro.hidden = !photoAvailable;
+  photoForm.hidden = !photoAvailable;
+}
+
 function syncLaunchAccount(fresh = false) {
   const userId = shareDraftUser();
   if (!fresh && userId === launchUserId) return false;
@@ -746,11 +773,13 @@ resumeShareButton.addEventListener("click", restoreShareDraft);
 window.addEventListener("pageshow", (event) => {
   syncLaunchAccount(event.persisted);
   checkPublishedVersion();
+  checkPhotoAvailability();
 });
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     syncLaunchAccount();
     checkPublishedVersion();
+    checkPhotoAvailability();
   }
 });
 document.getElementById("developerContact")?.addEventListener("click", openMaxLink);
@@ -763,3 +792,4 @@ try {
 form.reset();
 if (!syncLaunchAccount()) changeMode(launchMode(), { fresh: true });
 checkPublishedVersion();
+checkPhotoAvailability();
