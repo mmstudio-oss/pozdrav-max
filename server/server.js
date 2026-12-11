@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import crypto from "node:crypto";
+import { registerNewYearPhotos, NEW_YEAR_PHOTO_SHARE_PARAM } from "./new-year-photo.js";
 import {
   buildPostcardArtworkPrompt,
   buildPostcardPrompt,
@@ -125,13 +126,18 @@ function validateOrUseBrowserMode(initData) {
   return { userId: "browser-preview", user: { id: "browser-preview" }, authDate: Math.floor(Date.now() / 1000) };
 }
 
-function readPostcardAttachment(imageData) {
-  const header = typeof imageData === "string" && /^data:(image\/(png|gif));base64,/.exec(imageData);
-  if (!header) throw new Error("Ожидается открытка PNG или GIF.");
+function readPostcardAttachment(imageData, newYearPhoto) {
+  const expectedHeader = newYearPhoto ? /^data:(image\/(jpeg));base64,/ : /^data:(image\/(png|gif));base64,/;
+  const header = typeof imageData === "string" && expectedHeader.exec(imageData);
+  if (!header) throw new Error(newYearPhoto ? "Ожидается новогоднее фото JPG." : "Ожидается открытка PNG или GIF.");
   const [, contentType, extension] = header;
   const buffer = Buffer.from(imageData.slice(header[0].length), "base64");
   const maxSize = (extension === "gif" ? 12 : 8) * 1024 * 1024;
   if (buffer.length === 0 || buffer.length > maxSize) throw new Error("Файл открытки пустой или слишком большой.");
+  if (extension === "jpeg") {
+    if (buffer[0] !== 0xff || buffer[1] !== 0xd8 || buffer[2] !== 0xff) throw new Error("Переданный файл не похож на JPG.");
+    return { buffer, contentType, extension: "jpg" };
+  }
   if (extension === "gif") {
     const signature = buffer.toString("ascii", 0, 6);
     if (signature !== "GIF87a" && signature !== "GIF89a") throw new Error("Переданный файл не похож на GIF.");
@@ -581,8 +587,10 @@ async function uploadPostcardToMax({ buffer, contentType, extension }) {
 
 function sleep(ms) { return new Promise((resolve) => setTimeout(resolve, ms)); }
 
-async function sendPostcardToUser({ userId, token, botChatUrl }) {
-  const text = `<a href="${botChatUrl}">Бот «Поздравь»</a>`;
+async function sendPostcardToUser({ userId, token, botChatUrl, newYearPhoto }) {
+  const text = newYearPhoto
+    ? `🎄 <a href="${botChatUrl}?startapp=${NEW_YEAR_PHOTO_SHARE_PARAM}">Сделать своё новогоднее фото</a>`
+    : `<a href="${botChatUrl}">Бот «Поздравь»</a>`;
   const delays = [0, 700, 1500, 3000];
   let lastError = "Неизвестная ошибка MAX.";
   for (let attempt = 0; attempt < delays.length; attempt += 1) {
@@ -727,16 +735,19 @@ app.get("/api/app-link", async (req, res) => {
   res.json({ url: `${botChatUrl}?startapp` });
 });
 
+const newYearPhotoConfigured = registerNewYearPhotos(app, { validateMaxInitData, rateAllowed });
+
 app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14.19",
+    version: "4.14.20",
     postcardPromptVersion: "typeset-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
     cloudPhotoLibraryConfigured: Boolean(PHOTO_LIBRARY_MANIFEST_URL),
     readyCardLibrarySupported: true,
+    newYearPhotoConfigured,
     botWelcomeWebhookActive,
     multiVariant: true
   });
@@ -899,17 +910,18 @@ app.post("/api/generate-ai-cards", async (req, res) => {
 
 app.post("/api/send-card", async (req, res) => {
   try {
-    const { initData, imageData } = req.body || {};
+    const { initData, imageData, kind } = req.body || {};
+    const newYearPhoto = kind === "new-year-photo";
     const auth = validateMaxInitData(initData);
     const rateKey = `send:${auth.userId}`;
     if (!rateAllowed(rateKey, 10, 10 * 60 * 1000)) {
       return res.status(429).json({ error: "Слишком много отправок. Попробуйте через несколько минут." });
     }
-    const postcard = readPostcardAttachment(imageData);
+    const postcard = readPostcardAttachment(imageData, newYearPhoto);
     const botChatUrl = await getBotChatLink();
     if (!botChatUrl) return res.status(503).json({ error: "Не удалось получить ссылку на чат с ботом. Попробуйте ещё раз." });
     const token = await uploadPostcardToMax(postcard);
-    const mid = await sendPostcardToUser({ userId: auth.userId, token, botChatUrl });
+    const mid = await sendPostcardToUser({ userId: auth.userId, token, botChatUrl, newYearPhoto });
     if (mid === null) {
       return res.status(409).json({
         code: "max_chat_required",
@@ -932,6 +944,6 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14.19 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.20 запущен на порту ${PORT}`);
   if (FRONTEND_ORIGIN === "https://mmstudio-oss.github.io") void startBotWelcome();
 });
