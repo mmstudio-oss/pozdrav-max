@@ -131,17 +131,36 @@ button:focus-visible, input:focus-visible, select:focus-visible, .footer-contact
 .photo-intro { margin: 6px 0 16px; font-size: 15px; }
 .photo-hint { margin: 7px 0 0; font-size: 13px; }
 .portrait-picker { display: flex; align-items: center; gap: 10px; }
-.portrait-picker input { min-width: 0; }
 .portrait-picker img { width: 52px; height: 56px; object-fit: cover; border-radius: 9px; }
-.portrait-picker ::file-selector-button {
+.portrait-control {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 46px;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+}
+.portrait-control input {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.portrait-control:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+.portrait-button {
+  flex-shrink: 0;
   padding: 6px 8px;
-  margin-right: 7px;
-  border: 0;
   border-radius: 6px;
   color: var(--text);
   background: var(--soft);
-  font: inherit;
+  font-size: 14px;
 }
+.portrait-name { overflow: hidden; color: var(--muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 
 .photo-scenes { margin: 16px 0 0; }
 .photo-scenes legend { padding: 0; font-size: 14px; font-weight: 650; }

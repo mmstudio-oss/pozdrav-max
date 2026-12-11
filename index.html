@@ -93,7 +93,11 @@
             <label for="portraitFile">Ваше фото</label>
             <div class="portrait-picker">
               <img id="portraitPreview" alt="Исходный портрет" hidden />
-              <input id="portraitFile" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="portraitHelp" />
+              <div class="portrait-control">
+                <input id="portraitFile" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="portraitHelp" />
+                <span class="portrait-button" aria-hidden="true">Выбрать фото</span>
+                <span id="portraitName" class="portrait-name" aria-hidden="true">Файл не выбран</span>
+              </div>
             </div>
             <p id="portraitHelp" class="photo-hint">Один человек в кадре. JPG, PNG или WebP до 8 МБ.</p>
             <fieldset class="photo-scenes">

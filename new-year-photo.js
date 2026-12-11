@@ -2,6 +2,7 @@ function setupNewYearPhoto({ callApi, downloadImage, getMaxInitData, loadImage, 
   const form = document.getElementById("photoForm");
   const fields = document.getElementById("photoFields");
   const picker = document.getElementById("portraitFile");
+  const fileName = document.getElementById("portraitName");
   const preview = document.getElementById("portraitPreview");
   const permission = document.getElementById("portraitPermission");
   const generate = document.getElementById("generatePhoto");
@@ -23,6 +24,7 @@ function setupNewYearPhoto({ callApi, downloadImage, getMaxInitData, loadImage, 
     previewUrl = "";
     preview.removeAttribute("src");
     preview.hidden = true;
+    fileName.textContent = "Файл не выбран";
   }
 
   function reset() {
@@ -97,6 +99,7 @@ function setupNewYearPhoto({ callApi, downloadImage, getMaxInitData, loadImage, 
     previewUrl = URL.createObjectURL(photo);
     preview.src = previewUrl;
     preview.hidden = false;
+    fileName.textContent = photo.name;
     setStatus("", false, status);
   });
 
@@ -133,7 +136,12 @@ function setupNewYearPhoto({ callApi, downloadImage, getMaxInitData, loadImage, 
       });
       if (activeRequest !== controller || controller.signal.aborted) return;
       const response = await callApi("/api/new-year-photo", { style, imageData }, controller.signal);
-      const image = await loadImage(response.imageData);
+      if (typeof response.imageData !== "string" || !response.imageData.startsWith("data:image/jpeg;base64,")) {
+        throw new Error("Сервер не вернул готовое фото. Попробуйте ещё раз.");
+      }
+      const image = await loadImage(response.imageData).catch(() => {
+        throw new Error("Не удалось открыть готовое фото. Попробуйте ещё раз.");
+      });
       if (activeRequest !== controller) return;
       portrait = image;
       greeting.value = "";
