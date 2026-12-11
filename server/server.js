@@ -1,7 +1,7 @@
 import express from "express";
 import cors from "cors";
 import crypto from "node:crypto";
-import { registerNewYearPhotos, NEW_YEAR_PHOTO_SHARE_PARAM } from "./new-year-photo.js";
+import { registerNewYearPhotos, NEW_YEAR_PHOTO_MODEL, NEW_YEAR_PHOTO_SHARE_PARAM } from "./new-year-photo.js";
 import {
   buildPostcardArtworkPrompt,
   buildPostcardPrompt,
@@ -741,13 +741,14 @@ app.get("/health", (req, res) => {
   res.json({
     ok: true,
     service: "pozdrav-max-api",
-    version: "4.14.20",
+    version: "4.14.21",
     postcardPromptVersion: "typeset-russian-1",
     imageModel: "aliceai-image-art-3.0",
     postcardTextModel: POSTCARD_TEXT_MODEL,
     cloudPhotoLibraryConfigured: Boolean(PHOTO_LIBRARY_MANIFEST_URL),
     readyCardLibrarySupported: true,
     newYearPhotoConfigured,
+    newYearPhotoModel: NEW_YEAR_PHOTO_MODEL,
     botWelcomeWebhookActive,
     multiVariant: true
   });
@@ -944,6 +945,6 @@ app.use((error, req, res, next) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Pozdrav MAX API v4.14.20 запущен на порту ${PORT}`);
+  console.log(`Pozdrav MAX API v4.14.21 запущен на порту ${PORT}`);
   if (FRONTEND_ORIGIN === "https://mmstudio-oss.github.io") void startBotWelcome();
 });

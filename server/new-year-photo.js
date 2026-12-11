@@ -16,6 +16,7 @@ const scenes = new Map([
 
 export const NEW_YEAR_PHOTO_PARAM = "nyphoto";
 export const NEW_YEAR_PHOTO_SHARE_PARAM = "nyphoto_share";
+export const NEW_YEAR_PHOTO_MODEL = "gpt-image-2.6-sunburst";
 
 function logPhotoEvent(event, details = {}) {
   console.info(JSON.stringify({ feature: "new_year_photo", event, ...details }));
@@ -45,18 +46,17 @@ async function normalizePortrait(imageData) {
   }
 }
 
-async function editPhoto(photo, scene, apiKey, model) {
+async function editPhoto(photo, scene, apiKey) {
   const form = new FormData();
   form.append("image", new Blob([photo], { type: "image/jpeg" }), "portrait.jpg");
-  form.append("model", model);
-  form.append("input_fidelity", "high");
+  form.append("model", NEW_YEAR_PHOTO_MODEL);
   form.append("quality", "medium");
-  form.append("size", "1024x1536");
+  form.append("size", "1024x1280");
   form.append("output_format", "jpeg");
   form.append("output_compression", "90");
   form.append("prompt", [
     "Edit the supplied photo into a portrait of exactly the same person. Preserve face geometry, expression, visible age, skin tone and identifying features.",
-    "Change the surroundings, wardrobe and lighting. Keep the original camera angle and put the face near the upper third, safely inside the central 4:5 crop of this vertical image.",
+    "Change the surroundings, wardrobe and lighting. Keep the original camera angle and put the face near the upper third of the vertical 4:5 composition.",
     "Leave some room beneath the person in the composition for an optional greeting. Do not render text, captions, logos, borders or watermarks.",
     scene
   ].join(" "));
@@ -84,7 +84,6 @@ async function editPhoto(photo, scene, apiKey, model) {
 
 export function registerNewYearPhotos(app, { validateMaxInitData, rateAllowed }) {
   const apiKey = process.env.OPENAI_API_KEY?.trim();
-  const model = "gpt-image-1.5";
   const budgetEnv = Number(process.env.NEW_YEAR_PHOTO_DAILY_BUDGET || 50);
   const dailyBudget = Number.isSafeInteger(budgetEnv) && budgetEnv > 0 ? budgetEnv : 50;
   const pending = new Set();
@@ -133,7 +132,7 @@ export function registerNewYearPhotos(app, { validateMaxInitData, rateAllowed })
       if (!rateAllowed("nyphoto:global", dailyBudget, DAY_MS)) {
         return res.status(429).json({ error: "Фотостудия достигла дневного лимита. Попробуйте завтра." });
       }
-      const result = await editPhoto(photo, scenes.get(style), apiKey, model);
+      const result = await editPhoto(photo, scenes.get(style), apiKey);
       if (!result) return res.status(422).json({ error: "С этим снимком не получилось создать портрет. Попробуйте другое фото." });
       const source = `data:image/jpeg;base64,${result.toString("base64")}`;
       const entry = { availableAt: Date.now() + DAY_MS, fingerprint, result: source };
