@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="ru" data-version="4.14.19">
+<html lang="ru" data-version="4.14.20">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#6f4ef6" />
   <title>Поздравь</title>
   <script src="https://st.max.ru/js/max-web-app.js"></script>
-  <link rel="stylesheet" href="style.css?v=4.14.19" />
+  <link rel="stylesheet" href="style.css?v=4.14.20" />
 </head>
 <body>
   <main class="app">
@@ -19,12 +19,15 @@
     </header>
 
     <section class="card setup">
-      <div class="mode-switch" role="group" aria-label="Тип открытки">
+      <div class="mode-switch" role="group" aria-label="Раздел «Поздравь»">
         <button id="createMode" class="mode-button" type="button" aria-pressed="true">
           Создать открытку
         </button>
         <button id="readyMode" class="mode-button" type="button" aria-pressed="false">
           Выбрать готовую
+        </button>
+        <button id="photoMode" class="mode-button mode-button-photo" type="button" aria-pressed="false" aria-controls="photoStudio">
+          🎄 Новогоднее фото
         </button>
       </div>
 
@@ -81,6 +84,67 @@
         <button id="resumeShare" class="button button-secondary" type="button" hidden>Продолжить отправку открытки</button>
         <p id="statusMessage" class="status" role="status"></p>
       </form>
+
+      <div id="photoStudio" class="photo-studio" hidden>
+        <h2>Новогодняя фотостудия</h2>
+        <p class="photo-intro">Загрузите портрет и выберите образ. Готовое фото можно сохранить или отправить друзьям.</p>
+        <form id="photoForm">
+          <fieldset id="photoFields">
+            <label for="portraitFile">Ваше фото</label>
+            <div class="portrait-picker">
+              <img id="portraitPreview" alt="Исходный портрет" hidden />
+              <input id="portraitFile" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="portraitHelp" />
+            </div>
+            <p id="portraitHelp" class="photo-hint">Один человек в кадре. JPG, PNG или WebP до 8 МБ.</p>
+            <fieldset class="photo-scenes">
+              <legend>Образ</legend>
+              <div class="photo-scene-grid">
+                <label class="photo-scene">
+                  <input type="radio" name="photoStyle" value="tree" checked />
+                  <span class="photo-scene-card">
+                    <img src="assets/new-year-tree.webp" alt="" width="256" height="320" />
+                    <span>У ёлки</span>
+                  </span>
+                </label>
+                <label class="photo-scene">
+                  <input type="radio" name="photoStyle" value="snow" />
+                  <span class="photo-scene-card">
+                    <img src="assets/new-year-snow.webp" alt="" width="256" height="320" />
+                    <span>Зимняя сказка</span>
+                  </span>
+                </label>
+                <label class="photo-scene">
+                  <input type="radio" name="photoStyle" value="retro" />
+                  <span class="photo-scene-card">
+                    <img src="assets/new-year-retro.webp" alt="" width="256" height="320" />
+                    <span>Ретрооткрытка</span>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+            <label class="photo-consent" for="portraitPermission">
+              <input id="portraitPermission" type="checkbox" required />
+              <span>Я могу использовать это фото и разрешаю передать его в OpenAI для обработки.</span>
+            </label>
+            <button id="generatePhoto" class="button button-primary" type="submit">Создать новогоднее фото</button>
+            <p class="photo-hint">Одно фото в сутки.</p>
+          </fieldset>
+          <p id="photoStatus" class="status" role="status"></p>
+        </form>
+        <section id="photoResult" class="photo-result" aria-labelledby="photoResultTitle" hidden>
+          <h3 id="photoResultTitle" tabindex="-1">Ваше новогоднее фото</h3>
+          <div class="canvas-wrap">
+            <canvas id="photoCanvas" width="1440" height="1800" role="img" aria-label="Новогоднее фото"></canvas>
+          </div>
+          <label for="photoGreeting">Надпись <span class="optional">· по желанию</span></label>
+          <input id="photoGreeting" type="text" maxlength="60" placeholder="Например, С Новым годом, Анна!" autocomplete="off" />
+          <div class="variant-actions">
+            <button id="downloadPhoto" class="button button-secondary" type="button">Скачать JPG</button>
+            <button id="sharePhoto" class="button button-max" type="button">Отправить в MAX</button>
+          </div>
+          <p id="photoShareStatus" class="status" role="status"></p>
+        </section>
+      </div>
     </section>
 
     <section id="resultsSection" class="card" aria-labelledby="resultsTitle" hidden>
@@ -118,11 +182,12 @@
     </dialog>
 
     <footer class="app-footer">
-      <p>Поздравь · v4.14.19</p>
+      <p>Поздравь · v4.14.20</p>
       <p class="app-footer-author">Разработала Мустакова Мария</p>
       <!-- <a id="developerContact" class="button button-secondary footer-contact" href="https://max.ru/u/f9LHodD0cOIfxY46USQtBwdAdHw-WTHB_HKlvpQZCHNGLalTgGFQy__kj4c" target="_blank" rel="noopener noreferrer">Связаться с разработчиком</a> -->
     </footer>
   </main>
-  <script src="app.js?v=4.14.19" defer></script>
+  <script src="new-year-photo.js?v=4.14.20" defer></script>
+  <script src="app.js?v=4.14.20" defer></script>
 </body>
 </html>

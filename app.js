@@ -6,6 +6,8 @@ const READY_OCCASION = "mother";
 
 const createModeButton = document.getElementById("createMode");
 const readyModeButton = document.getElementById("readyMode");
+const photoModeButton = document.getElementById("photoMode");
+const photoStudio = document.getElementById("photoStudio");
 const form = document.getElementById("cardForm");
 const formFields = document.getElementById("formFields");
 const occasionInput = document.getElementById("occasion");
@@ -40,6 +42,7 @@ let shareDraftDatabase;
 const preparedShares = new WeakMap();
 let launchUserId = shareDraftUser();
 let lastVersionCheck = 0;
+const newYearPhoto = setupNewYearPhoto({ callApi, downloadImage, getMaxInitData, loadImage, sendCard, setStatus, botChatUrl: BOT_CHAT_URL });
 
 function setStatus(message, isError = false, element = statusMessage) {
   element.textContent = message;
@@ -310,10 +313,10 @@ function appendBotChatLink(status, href, after, label = "Открыть чат �
   status.append(" ", link, after);
 }
 
-async function sendCard(getImageData, button, status, { occasion, shareKey = button, isCurrent = () => button.isConnected }) {
+async function sendCard(getImageData, button, status, { occasion, kind, shareKey = button, isCurrent = () => button.isConnected }) {
   if (syncLaunchAccount()) return;
   if (activeShare) {
-    setStatus("Завершите отправку предыдущей открытки.", false, status);
+    setStatus("Дождитесь окончания предыдущей отправки.", false, status);
     return;
   }
   const request = {};
@@ -321,28 +324,34 @@ async function sendCard(getImageData, button, status, { occasion, shareKey = but
   activeShare = request;
   const canShare = () => activeShare === request && shareDraftUser() === userId && isCurrent();
   const prepared = preparedShares.get(shareKey);
+  const isPhoto = kind === "new-year-photo";
+  const itemName = isPhoto ? "фото" : "открытку";
   let draft;
   button.disabled = true;
   try {
     if (!userId || typeof window.WebApp?.shareMaxContent !== "function") {
-      throw new Error("Откройте мини-приложение в MAX, чтобы отправить открытку.");
+      throw new Error(`Откройте мини-приложение в MAX, чтобы отправить ${itemName}.`);
     }
     if (prepared?.userId === userId) {
       setStatus("Выберите чат в MAX.", false, status);
       // The bridge requires a fresh click. Open it before awaiting any other work.
       const share = await window.WebApp.shareMaxContent({ mid: prepared.mid, chatType: "DIALOG" });
       if (share?.status === "shared") {
-        await withShareDraft(userId, (store, key) => {
-          const saved = store.get(key);
-          saved.onsuccess = () => {
-            if (saved.result?.mid === prepared.mid) store.delete(key);
-          };
-          return saved;
-        }).catch(() => {});
+        if (isPhoto) {
+          if (shareDraftUser() === userId) void callApi("/api/new-year-photo/shared", {}).catch(() => {});
+        } else {
+          await withShareDraft(userId, (store, key) => {
+            const saved = store.get(key);
+            saved.onsuccess = () => {
+              if (saved.result?.mid === prepared.mid) store.delete(key);
+            };
+            return saved;
+          }).catch(() => {});
+        }
         preparedShares.delete(shareKey);
         if (canShare()) {
           button.textContent = prepared.label;
-          setStatus("Открытка отправлена.", false, status);
+          setStatus(isPhoto ? "Фото отправлено." : "Открытка отправлена.", false, status);
         }
       } else if (share?.status === "cancelled") {
         if (canShare()) setStatus("", false, status);
@@ -352,29 +361,31 @@ async function sendCard(getImageData, button, status, { occasion, shareKey = but
       return;
     }
 
-    setStatus("Готовим открытку к отправке…", false, status);
+    setStatus(`Готовим ${itemName} к отправке…`, false, status);
     const label = button.textContent;
     draft = { imageData: getImageData(), occasion };
-    const result = await callApi("/api/send-card", { imageData: draft.imageData });
-    if (typeof result.mid !== "string" || !result.mid) throw new Error("Не удалось подготовить открытку к отправке.");
+    const result = await callApi("/api/send-card", { imageData: draft.imageData, kind });
+    if (typeof result.mid !== "string" || !result.mid) throw new Error(`Не удалось подготовить ${itemName} к отправке.`);
     draft.mid = result.mid;
-    await withShareDraft(userId, (store, key) => store.put(draft, key)).catch(() => {});
+    if (!isPhoto) await withShareDraft(userId, (store, key) => store.put(draft, key)).catch(() => {});
     if (syncLaunchAccount() || activeShare !== request) return;
     preparedShares.set(shareKey, { userId, mid: result.mid, label });
     if (!canShare()) return;
     button.textContent = "Выбрать чат";
-    setStatus("Открытка готова. Нажмите «Выбрать чат».", false, status);
+    setStatus(isPhoto ? "Фото готово. Нажмите «Выбрать чат»." : "Открытка готова. Нажмите «Выбрать чат».", false, status);
   } catch (error) {
-    if (draft) await withShareDraft(userId, (store, key) => store.put(draft, key)).catch(() => {});
+    if (draft && !isPhoto) await withShareDraft(userId, (store, key) => store.put(draft, key)).catch(() => {});
     if (!canShare()) return;
     if (prepared?.userId === userId) {
       console.warn("MAX не открыл выбор чата:", error?.error?.code || error?.code);
       setStatus("MAX не открыл выбор чата. Повторите попытку или", true, status);
-      appendBotChatLink(status, BOT_CHAT_URL, " и перешлите открытку оттуда.", "откройте чат с ботом");
+      appendBotChatLink(status, BOT_CHAT_URL, ` и перешлите ${itemName} оттуда.`, "откройте чат с ботом");
     } else if (error?.status === 401) {
-      setStatus("Не удалось подтвердить сеанс MAX. Откройте приложение заново и нажмите «Продолжить отправку открытки».", true, status);
+      setStatus(isPhoto
+        ? "Не удалось подтвердить сеанс MAX. Скачайте фото и отправьте его из чата."
+        : "Не удалось подтвердить сеанс MAX. Откройте приложение заново и нажмите «Продолжить отправку открытки».", true, status);
     } else {
-      setStatus(error?.message || "Не удалось подготовить открытку к отправке.", true, status);
+      setStatus(error?.message || `Не удалось подготовить ${itemName} к отправке.`, true, status);
       if (error?.code === "max_chat_required" && /^https:\/\/max\.ru\/[a-z0-9_][a-z0-9_.-]*$/i.test(error.botChatUrl)) {
         appendBotChatLink(status, error.botChatUrl, ". Затем вернитесь и повторите отправку.");
       }
@@ -586,18 +597,28 @@ function changeMode(nextMode, { fresh = false } = {}) {
   activeRequest = null;
   mode = nextMode;
 
-  const ready = mode === "ready";
-  createModeButton.setAttribute("aria-pressed", String(!ready));
-  readyModeButton.setAttribute("aria-pressed", String(ready));
-  creationFields.hidden = ready;
+  const photo = mode === "photo";
+  createModeButton.setAttribute("aria-pressed", String(mode === "create"));
+  readyModeButton.setAttribute("aria-pressed", String(mode === "ready"));
+  photoModeButton.setAttribute("aria-pressed", String(photo));
+  form.hidden = photo;
+  photoStudio.hidden = !photo;
+  creationFields.hidden = mode !== "create";
   formFields.disabled = false;
   generateButton.textContent = "СОЗДАТЬ";
   retryCatalogButton.hidden = true;
   resumeShareButton.hidden = true;
   clearResults();
   setStatus("");
-  if (ready) loadCards();
-  else refreshShareDraftButton();
+  if (mode === "ready") loadCards();
+  if (mode === "create") refreshShareDraftButton();
+}
+
+function launchMode() {
+  const signedStart = new URLSearchParams(getMaxInitData()).get("start_param");
+  const query = new URLSearchParams(window.location.search);
+  const start = signedStart || query.get("WebAppStartParam") || query.get("startapp");
+  return ["nyphoto", "nyphoto_share"].includes(start) ? "photo" : "create";
 }
 
 function syncLaunchAccount(fresh = false) {
@@ -610,7 +631,8 @@ function syncLaunchAccount(fresh = false) {
   readyModalImage.removeAttribute("src");
   readyModalCanvas.getContext("2d").clearRect(0, 0, readyModalCanvas.width, readyModalCanvas.height);
   form.reset();
-  changeMode("create", { fresh: true });
+  newYearPhoto.reset();
+  changeMode(launchMode(), { fresh: true });
   return true;
 }
 
@@ -626,7 +648,7 @@ async function checkPublishedVersion() {
     const { version } = await response.json();
     const current = document.documentElement.dataset.version;
     if (!/^\d+\.\d+\.\d+$/.test(version) || version.localeCompare(current, "en", { numeric: true }) <= 0) return;
-    if (activeRequest || activeShare || !resultsSection.hidden) return;
+    if (activeRequest || activeShare || !resultsSection.hidden || newYearPhoto.hasWork()) return;
     const destination = new URL(window.location.href);
     if (destination.searchParams.get("pozdrav_release") === version) return;
     destination.searchParams.set("pozdrav_release", version);
@@ -638,6 +660,7 @@ async function checkPublishedVersion() {
 
 createModeButton.addEventListener("click", () => changeMode("create"));
 readyModeButton.addEventListener("click", () => changeMode("ready"));
+photoModeButton.addEventListener("click", () => changeMode("photo"));
 retryCatalogButton.addEventListener("click", () => loadCards());
 moreReadyButton.addEventListener("click", () => loadCards({ more: Boolean(nextReadyCursor) }));
 form.addEventListener("submit", (event) => {
@@ -738,5 +761,5 @@ try {
   console.warn("MAX Bridge пока недоступен:", error);
 }
 form.reset();
-if (!syncLaunchAccount()) refreshShareDraftButton();
+if (!syncLaunchAccount()) changeMode(launchMode(), { fresh: true });
 checkPublishedVersion();

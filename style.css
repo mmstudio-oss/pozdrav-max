@@ -113,6 +113,90 @@ button:focus-visible, input:focus-visible, select:focus-visible, .footer-contact
   box-shadow: 0 2px 5px #211b2e0e;
 }
 
+.mode-button-photo {
+  grid-column: 1 / -1;
+  color: #295442;
+  background: #e6f1e8;
+}
+
+.mode-button-photo[aria-pressed="true"] {
+  color: #fff;
+  background: #234f40;
+  border-color: #234f40;
+}
+
+.photo-studio { padding-top: 21px; }
+.photo-studio h2 { margin: 0; font-size: clamp(22px, 5vw, 29px); letter-spacing: -.04em; }
+.photo-intro, .photo-hint { color: var(--muted); line-height: 1.45; }
+.photo-intro { margin: 6px 0 16px; font-size: 15px; }
+.photo-hint { margin: 7px 0 0; font-size: 13px; }
+.portrait-picker { display: flex; align-items: center; gap: 10px; }
+.portrait-picker input { min-width: 0; }
+.portrait-picker img { width: 52px; height: 56px; object-fit: cover; border-radius: 9px; }
+.portrait-picker ::file-selector-button {
+  padding: 6px 8px;
+  margin-right: 7px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--soft);
+  font: inherit;
+}
+
+.photo-scenes { margin: 16px 0 0; }
+.photo-scenes legend { padding: 0; font-size: 14px; font-weight: 650; }
+.photo-scene-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.photo-scene { position: relative; margin: 6px 0 0; cursor: pointer; }
+.photo-scene > input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  opacity: 0;
+}
+.photo-scene-card {
+  display: grid;
+  height: 100%;
+  align-content: start;
+  gap: 5px;
+  padding: 3px 3px 7px;
+  border: 2px solid var(--border);
+  border-radius: 11px;
+  text-align: center;
+  font-size: clamp(11px, 2.8vw, 14px);
+  line-height: 1.25;
+}
+.photo-scene-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 5;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #e6f1e8;
+}
+.photo-scene > input:checked + .photo-scene-card {
+  color: #234f40;
+  border-color: #316650;
+  background: #e6f1e8;
+}
+.photo-scene > input:focus-visible + .photo-scene-card { outline: 2px solid var(--primary); outline-offset: 2px; }
+.photo-consent { display: flex; align-items: flex-start; gap: 8px; line-height: 1.4; font-weight: 400; }
+.photo-consent input {
+  flex: 0 0 17px;
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  margin: 2px 0 0;
+  accent-color: #234f40;
+}
+#generatePhoto { background: #234f40; }
+#generatePhoto:hover { background: #193d31; }
+.photo-result { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--border); }
+.photo-result h3 { margin: 0 0 12px; }
+.photo-result .canvas-wrap { max-width: 420px; margin-inline: auto; }
+.photo-result canvas { display: block; width: 100%; height: auto; }
+
 fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) 40%; gap: 10px; }
 label { display: block; margin: 16px 0 6px; font-size: 14px; font-weight: 650; }
